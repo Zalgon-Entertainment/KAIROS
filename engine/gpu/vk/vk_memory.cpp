@@ -5207,7 +5207,17 @@ uint64_t mirror_budget() {
     // (the Insert menu's quality preset sets one, 256 MB at Minimum (4GB): it was never read, and an 8 GB card kept ~2 GB of
     // mirrors with the 4GB preset on, 2026-11-08)
     // (only on a card the preset is for: preset_caps_memory)
-    if (opts.mirror_mb > 0 && !getenv("RX_VK_MIRROR_MB") && preset_caps_memory()) return (uint64_t)opts.mirror_mb << 20;
+    if (opts.mirror_mb > 0 && !getenv("RX_VK_MIRROR_MB") && preset_caps_memory()) {
+        const uint64_t preset_limit = (uint64_t)opts.mirror_mb << 20;
+#ifdef _WIN32
+        // The Quadro RTX 3000 crossed its VRAM budget during gameplay with the larger preset limit.
+        // Keep the extra buffer data in the existing system-memory path. The graphics preset still controls image quality.
+        if (dev.props.vendorID == 0x10de && dev.props.deviceID == 0x1f36 &&
+            dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+            return std::min<uint64_t>(preset_limit, 1024ull << 20);
+#endif
+        return preset_limit;
+    }
     return b;
 }
 uint64_t mirror_bytes = 0, mirror_epoch = 0;
