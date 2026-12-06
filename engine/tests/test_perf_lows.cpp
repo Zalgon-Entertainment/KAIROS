@@ -55,6 +55,26 @@ int main(int argc, char** argv) {
     {   // a slow stretch at 10 fps: 1000 frames reach back 100 s but the ring has 40 only
         expect(window_after(40, 100.0) == 40, "40 frames of 100 ms: the 40");
     }
+    {
+        static Ring ring;
+        static float out[kCap];
+        for (int i = 0; i < kCap + 7; ++i) ring.add(static_cast<float>(i), i);
+        const int last = kCap + 6;
+        for (int wanted : {kLeast, kLeast + 1, kCap}) {
+            const int64_t now = last - (wanted - 1) + kWindowNs;
+            const int count = ring.window(now, out);
+            expect(count == wanted, "wrapped window includes the sample exactly 30 seconds old");
+            for (int i = 0; i < count; ++i)
+                expect(out[i] == static_cast<float>(last - i), "wrapped samples stay newest first");
+        }
+        ring.clear();
+        // Exercise an expiry in the first span, where no tail should be copied.
+        for (int i = 0; i < kCap + 1300; ++i) ring.add(static_cast<float>(i), i);
+        const int newer_last = kCap + 1299;
+        const int count = ring.window(newer_last - 1099 + kWindowNs, out);
+        expect(count == 1100 && out[count - 1] == static_cast<float>(newer_last - 1099),
+               "expiry in the newest span stops before wrapping");
+    }
     char b[32];
     text(b, sizeof b, 57.4, 50);
     expect(!std::strcmp(b, "-"), "under 100 frames: a dash");

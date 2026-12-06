@@ -128,12 +128,10 @@ they were saved; the old `lowend_settings` and `lowend_prev_*` lines go at the n
 
 ### FPS counter: 1% low and 0.1% low
 
-The full FPS counter (F10 until the panel shows) has two lines under its graph, **1% low** and **0.1% low**, in frames a second, the
-way the benchmark counts them: 1000 over the mean frame time of the slowest 1% (0.1%) of the frames of the window, at least one frame.
-A stall counts for its length, not as one frame in a hundred. The window is the last 10 seconds or the last 1000 frames, whichever is
-longer, and the lines read `-` until 100 frames are in. With frame generation on they count the frames shown, the made ones too, as
-the counter's own rate does (the lines then say "shown frames"). The compact FPS box has no such lines, and nothing is computed while
-the counter is off or compact.
+The full FPS counter (F10 until the panel shows) displays **1% low** and **0.1% low**. It divides 1000 by the frame time
+of the 1% or 0.1% slowest rank. The window covers the newest 30 seconds or 1000 frames, whichever includes more, up to 16,384
+frames. The lines show `-` until 100 frames are available. With frame generation active, generated frames count toward the
+displayed rate. The benchmark reports its own lows from the mean frame time of each slow tail. The compact FPS box omits these lines.
 
 ### HDR
 

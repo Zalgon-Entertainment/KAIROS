@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 
 namespace mkwvk {
 namespace perflows {
@@ -36,13 +37,23 @@ struct Ring {
     }
     /// The window's frame times, newest first, copied to out (room for kCap); how many
     int window(int64_t now, float* out) const {
-        int c = 0;
-        while (c < n) {
-            const int k = (pos - 1 - c + kCap) % kCap;
-            if (c >= kLeast && now - at[k] > kWindowNs) break;
-            out[c++] = ms[k];
-        }
-        return c;
+        // Copy each contiguous span backwards. The newest kLeast entries need no timestamp reads.
+        const auto copy_span = [&](int end, int length, int copied) {
+            const int guaranteed = std::clamp(kLeast - copied, 0, length);
+            const auto checked = std::make_reverse_iterator(at + end - guaranteed);
+            const auto oldest = std::make_reverse_iterator(at + end - length);
+            const auto expired = std::find_if(checked, oldest, [now](int64_t sample) {
+                return now - sample > kWindowNs;
+            });
+            const int count = guaranteed + static_cast<int>(expired - checked);
+            std::copy_n(std::make_reverse_iterator(ms + end), count, out + copied);
+            return count;
+        };
+
+        const int recent = std::min(n, pos);
+        const int copied = copy_span(pos, recent, 0);
+        if (copied != recent || recent == n) return copied;
+        return copied + copy_span(kCap, n - recent, copied);
     }
 };
 
