@@ -28,4 +28,8 @@ if(BUILD_TESTING)
     add_test(NAME descriptor_bench
         COMMAND descriptor_bench --frames 2 --draws 300 --warmup 1
     )
+    add_test(NAME descriptor_bench_csv
+        COMMAND descriptor_bench --frames 2 --draws 300 --warmup 1
+                --csv "${CMAKE_CURRENT_BINARY_DIR}/descriptor_timings.csv"
+    )
 endif()

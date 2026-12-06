@@ -201,3 +201,30 @@ watchdog, the 1% / 0.1% low fps and the 120 / 144 / 60 Hz budget shares on synth
 the save folders guarded and put back, the Linux environment and GPU busy readers on a fake sysfs,
 and end-to-end runs (`--repeat 2` included) against a fake game process. No real game is started, and the tests use a
 data folder of their own (`XDG_DATA_HOME`), never the user's saves.
+
+
+## NVIDIA GPU telemetry
+
+Pass `--nvidia-smi` to `run_bench.py` to record `nvidia_gpu.csv` using one background process
+sampled once per second. An optional executable path follows the switch. The file covers the
+whole launch, including warm-up, and uses the tool's local timestamps. It reports adapter-wide
+GPU utilization, dedicated memory used and total, GPU temperature and graphics/memory clocks for
+each visible NVIDIA device. Match the PCI bus ID to the device under test. Missing sensors are
+reported by nvidia-smi as unavailable. The measurements describe the adapter, and the total is
+its reported capacity. Vulkan's current process budget must be read separately.
+
+## Game-free Vulkan timings
+
+Build the standalone `bench/descriptors` CMake target in Release mode with Vulkan headers and a
+loader. It renders to an 8x8 offscreen image and runs only the descriptor strategies supported
+by the selected device. To record 60 samples per supported strategy:
+
+```text
+descriptor_bench --frames 60 --warmup 10 --draws 3000 --no-validation --csv descriptor_timings.csv
+```
+
+The CSV contains one row per measured frame and strategy. It records how long the CPU spent
+recording the draw loop, calling `vkQueueSubmit`, and waiting on the frame fence after submit.
+`gpu_ms` is the elapsed GPU timestamp time around the render pass. It is empty on a graphics
+queue without timestamp support. The test serializes frames and has no presentation or game.
+Run `ctest -C Release -V` with the Khronos validation layer available for correctness checks.

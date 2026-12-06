@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
 #include <limits>
 #include <string>
 #include <vector>
@@ -183,6 +185,7 @@ struct Options {
     int warmup = 2;
     std::uint32_t draws = 3000;
     bool validation = true;
+    std::string csvPath;
 };
 
 enum class Strategy {
@@ -203,11 +206,19 @@ const char* strategyName(Strategy strategy) {
     return "unknown";
 }
 
+struct FrameTiming {
+    double cpuRecordMs = 0.0;
+    double cpuSubmitMs = 0.0;
+    double cpuFenceWaitMs = 0.0;
+    double gpuMs = -1.0;  // graphics queues may not support timestamps
+};
+
 struct StrategyResult {
     Strategy strategy;
     bool supported = false;
     std::string detail;
     double cpuUsPerDraw = 0.0;
+    std::vector<FrameTiming> timings;
 };
 
 struct Bench {
@@ -242,6 +253,8 @@ struct Bench {
     VkCommandPool commandPool = VK_NULL_HANDLE;
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
     VkFence frameFence = VK_NULL_HANDLE;
+    VkQueryPool frameQueries = VK_NULL_HANDLE;
+    std::uint32_t timestampBits = 0;
 
     VkImage renderImage = VK_NULL_HANDLE;
     VkDeviceMemory renderImageMemory = VK_NULL_HANDLE;
@@ -284,11 +297,11 @@ struct Bench {
     bool selectPhysicalDevice();
     bool createDevice();
     bool createResources();
-    void run();
+    bool run();
     void destroy();
 
     StrategyResult runStrategy(Strategy strategy);
-    double recordFrame(Strategy strategy);
+    double recordFrame(Strategy strategy, FrameTiming* timing = nullptr);
     void recordDescriptorWork(VkCommandBuffer cmd, Strategy strategy, std::uint32_t draw);
     void uploadStaticDescriptors();
 };
@@ -765,6 +778,21 @@ bool Bench::createResources() {
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     checkVk(vkCreateFence(device, &fenceInfo, nullptr, &frameFence), "vkCreateFence");
 
+    if (!options.csvPath.empty()) {
+        std::uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &familyCount, families.data());
+        timestampBits = families[queueFamily].timestampValidBits;
+        if (timestampBits != 0) {
+            VkQueryPoolCreateInfo queryInfo{};
+            queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            queryInfo.queryCount = 2;
+            checkVk(vkCreateQueryPool(device, &queryInfo, nullptr, &frameQueries), "vkCreateQueryPool");
+        }
+    }
+
     const VkFormat colorFormat = VK_FORMAT_R8G8B8A8_UNORM;
     renderImage = createImage2D(
         device, memoryProperties, colorFormat, {kRenderSize, kRenderSize},
@@ -1097,7 +1125,7 @@ void Bench::recordDescriptorWork(VkCommandBuffer cmd, Strategy strategy, std::ui
     }
 }
 
-double Bench::recordFrame(Strategy strategy) {
+double Bench::recordFrame(Strategy strategy, FrameTiming* timing) {
     checkVk(vkWaitForFences(device, 1, &frameFence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     checkVk(vkResetFences(device, 1, &frameFence), "vkResetFences");
     checkVk(vkResetCommandBuffer(commandBuffer, 0), "vkResetCommandBuffer");
@@ -1106,6 +1134,11 @@ double Bench::recordFrame(Strategy strategy) {
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     checkVk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer");
+    const bool timeGpu = timing && frameQueries != VK_NULL_HANDLE;
+    if (timeGpu) {
+        vkCmdResetQueryPool(commandBuffer, frameQueries, 0, 2);
+        vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, frameQueries, 0);
+    }
 
     VkClearValue clearValue{};
     clearValue.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
@@ -1151,15 +1184,37 @@ double Bench::recordFrame(Strategy strategy) {
     const auto end = std::chrono::steady_clock::now();
 
     vkCmdEndRenderPass(commandBuffer);
+    if (timeGpu) {
+        vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frameQueries, 1);
+    }
     checkVk(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer");
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &commandBuffer;
+    const auto submitStart = timing ? std::chrono::steady_clock::now() : end;
     checkVk(vkQueueSubmit(queue, 1, &submitInfo, frameFence), "vkQueueSubmit");
 
-    return std::chrono::duration<double>(end - start).count();
+    const double recordSeconds = std::chrono::duration<double>(end - start).count();
+    if (timing) {
+        using Milliseconds = std::chrono::duration<double, std::milli>;
+        const auto submitEnd = std::chrono::steady_clock::now();
+        checkVk(vkWaitForFences(device, 1, &frameFence, VK_TRUE, UINT64_MAX), "vkWaitForFences(timing)");
+        const auto fenceEnd = std::chrono::steady_clock::now();
+        timing->cpuRecordMs = recordSeconds * 1e3;
+        timing->cpuSubmitMs = Milliseconds(submitEnd - submitStart).count();
+        timing->cpuFenceWaitMs = Milliseconds(fenceEnd - submitEnd).count();
+        if (timeGpu) {
+            std::uint64_t ticks[2]{};
+            checkVk(vkGetQueryPoolResults(device, frameQueries, 0, 2, sizeof(ticks), ticks,
+                                         sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT), "vkGetQueryPoolResults");
+            std::uint64_t elapsed = ticks[1] - ticks[0];
+            if (timestampBits < 64) elapsed &= (std::uint64_t{1} << timestampBits) - 1;
+            timing->gpuMs = static_cast<double>(elapsed) * properties.limits.timestampPeriod / 1e6;
+        }
+    }
+    return recordSeconds;
 }
 
 StrategyResult Bench::runStrategy(Strategy strategy) {
@@ -1191,9 +1246,11 @@ StrategyResult Bench::runStrategy(Strategy strategy) {
         (void)recordFrame(strategy);
     }
 
+    if (!options.csvPath.empty()) result.timings.resize(options.frames);
     double totalSeconds = 0.0;
     for (int frame = 0; frame < options.frames; ++frame) {
-        totalSeconds += recordFrame(strategy);
+        auto* timing = result.timings.empty() ? nullptr : &result.timings[frame];
+        totalSeconds += recordFrame(strategy, timing);
     }
     checkVk(vkWaitForFences(device, 1, &frameFence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 
@@ -1202,7 +1259,7 @@ StrategyResult Bench::runStrategy(Strategy strategy) {
     return result;
 }
 
-void Bench::run() {
+bool Bench::run() {
     std::array<Strategy, 3> strategies{
         Strategy::Push, Strategy::Bindless, Strategy::DescriptorBuffer};
     std::array<StrategyResult, 3> results{};
@@ -1268,7 +1325,26 @@ void Bench::run() {
     if (gValidationErrors > 0) {
         std::printf("\nvalidation errors: %d (first: %s)\n", gValidationErrors,
                     gFirstValidationError.c_str());
+        return false;
     }
+
+    if (options.csvPath.empty()) return true;
+
+    std::ofstream csv(options.csvPath);
+    csv << "strategy,frame,draws,cpu_record_ms,cpu_submit_ms,cpu_fence_wait_ms,gpu_ms\n"
+        << std::fixed << std::setprecision(6);
+    for (const StrategyResult& result : results) {
+        for (std::size_t i = 0; i < result.timings.size(); ++i) {
+            const FrameTiming& t = result.timings[i];
+            csv << strategyName(result.strategy) << ',' << i + 1 << ',' << options.draws << ','
+                << t.cpuRecordMs << ',' << t.cpuSubmitMs << ',' << t.cpuFenceWaitMs << ',';
+            if (t.gpuMs >= 0.0) csv << t.gpuMs;
+            csv << '\n';
+        }
+    }
+    csv.close();
+    if (!csv) std::fprintf(stderr, "fatal: unable to write CSV to %s\n", options.csvPath.c_str());
+    return static_cast<bool>(csv);
 }
 
 void Bench::destroy() {
@@ -1322,6 +1398,9 @@ void Bench::destroy() {
         if (vertexModule != VK_NULL_HANDLE) {
             vkDestroyShaderModule(device, vertexModule, nullptr);
         }
+        if (frameQueries != VK_NULL_HANDLE) {
+            vkDestroyQueryPool(device, frameQueries, nullptr);
+        }
         if (frameFence != VK_NULL_HANDLE) {
             vkDestroyFence(device, frameFence, nullptr);
         }
@@ -1373,10 +1452,11 @@ void Bench::destroy() {
 
 void printUsage(const char* executable) {
     std::printf(
-        "usage: %s [--frames N] [--warmup N] [--draws N]\n"
+        "usage: %s [--frames N] [--warmup N] [--draws N] [--csv PATH] [--no-validation]\n"
         "  --frames  measured frames (default 10)\n"
         "  --warmup  warmup frames per strategy (default 2)\n"
-        "  --draws   draws per frame (default 3000)\n",
+        "  --draws   draws per frame (default 3000)\n"
+        "  --csv     write per-frame CPU recording, submit, fence wait and GPU timings\n",
         executable);
 }
 
@@ -1395,6 +1475,8 @@ int main(int argc, char** argv) {
             bench.options.frames = std::max(1, std::atoi(argv[++i]));
         } else if (argument == "--warmup" && hasValue) {
             bench.options.warmup = std::max(0, std::atoi(argv[++i]));
+        } else if (argument == "--csv" && hasValue) {
+            bench.options.csvPath = argv[++i];
         } else if (argument == "--no-validation") {
             bench.options.validation = false;
         } else if (argument == "--draws" && hasValue) {
@@ -1419,11 +1501,8 @@ int main(int argc, char** argv) {
         bench.destroy();
         return 1;
     }
-    bench.run();
+    const bool ok = bench.run();
     bench.destroy();
 
-    if (gValidationErrors > 0) {
-        return 2;
-    }
-    return 0;
+    return ok && gValidationErrors == 0 ? 0 : 2;
 }

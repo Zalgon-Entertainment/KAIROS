@@ -526,6 +526,13 @@ def find_presentmon(explicit: str | None) -> str | None:
     return None
 
 
+def nvidia_sample_command(smi: str) -> list[str]:
+    fields = ("timestamp", "pci.bus_id", "name", "driver_version", "utilization.gpu",
+              "memory.used", "memory.total", "temperature.gpu",
+              "clocks.current.graphics", "clocks.current.memory")
+    return [smi, "--query-gpu=" + ",".join(fields), "--format=csv,nounits", "--loop-ms=1000"]
+
+
 def detect_build(exe: Path) -> str:
     n = exe.name.lower()
     return "lichii" if any(t in n for t in ("lichii", "eden")) else "hookshot"
@@ -588,6 +595,10 @@ def run(args: argparse.Namespace) -> dict:
     trace = out / "present_trace.csv"
     pm_csv = out / "presentmon.csv"
     log_path = out / "game_log.txt"
+    nvidia_csv = out / "nvidia_gpu.csv"
+    smi = shutil.which(args.nvidia_smi) if args.nvidia_smi else None
+    if args.nvidia_smi and not smi:
+        warnings.append(f"NVIDIA samples unavailable: {args.nvidia_smi!r} was not found on PATH")
 
     # Everything that can refuse happens before anything is launched.
     if build == "hookshot":
@@ -637,12 +648,22 @@ def run(args: argparse.Namespace) -> dict:
     # the saves exactly as they were: copied before, put back after
     # (every folder the game may save to: on Linux the data folder and, after a failed move, user/ beside the exe)
     guarded = [] if os.environ.get("BENCH_KEEP_GAME_SAVES") else guard_saves(save_dirs(exe), out / "save-guard")
+    nvidia = None
     log = log_path.open("wb")
     try:
         dog.start()
         launch_ns = time.perf_counter_ns()  # same clock as the game's return_ns (see resolve_launch_offset)
         game = subprocess.Popen(cmd, cwd=str(exe.parent), env=env, stdout=log, stderr=subprocess.STDOUT)
         dog.add(game)
+        if smi:
+            try:
+                with nvidia_csv.open("wb") as samples:
+                    nvidia = subprocess.Popen(nvidia_sample_command(smi), stdout=samples,
+                                              stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                dog.add(nvidia)
+            except OSError as exc:
+                warnings.append(f"NVIDIA samples unavailable: {exc}")
         if monitor_cmd:
             dog.add(subprocess.Popen(monitor_cmd, cwd=str(out),
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -666,6 +687,8 @@ def run(args: argparse.Namespace) -> dict:
                     break
             time.sleep(0.2)
         exit_code = game.poll()
+        if nvidia is not None and nvidia.poll() is not None:
+            warnings.append(f"nvidia-smi stopped early (exit {nvidia.returncode})")
     finally:
         killed = exit_code is None
         dog.stop()  # kills game + monitor if still running, always
@@ -752,6 +775,13 @@ def run(args: argparse.Namespace) -> dict:
         "warnings": warnings,
     }
     busy.write_csv(out / "gpu_busy.csv")
+    if nvidia is not None:
+        with nvidia_csv.open(encoding="utf-8", errors="replace") as samples:
+            header = samples.readline()
+            if "timestamp" in header and samples.readline().strip():
+                result["nvidia_gpu_csv"] = nvidia_csv.name
+            else:
+                warnings.append("no NVIDIA GPU samples recorded")
     if rows and not result["frames"] and not failed:
         result["warnings"].append(f"no frames after the {warmup:g} s warm-up")
     (out / "bench.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -812,6 +842,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--play-settle-s", type=float, default=0.0,
                    help="with the play origin: seconds after play begins that are left out too (default 0)")
     p.add_argument("--presentmon", help="path to PresentMon (Lichii)")
+    p.add_argument("--nvidia-smi", nargs="?", const="nvidia-smi", metavar="PATH",
+                   help="capture NVIDIA GPU telemetry every second during the run, using PATH or nvidia-smi on PATH")
     p.add_argument("--game", help="Lichii: game file passed with -g (the emulator loads its own save)")
     return p
 

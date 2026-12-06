@@ -74,6 +74,18 @@ def test_presentmon_v2():
     assert [ms for _, ms in rows] == [16.7, 16.7, 33.4]
 
 
+def test_nvidia_sampler_is_opt_in():
+    base = ["--exe", "x", "--scene", "s", "--out", "o"]
+    parser = rb.build_parser()
+    assert parser.parse_args(base).nvidia_smi is None
+    assert parser.parse_args(base + ["--nvidia-smi"]).nvidia_smi == "nvidia-smi"
+    args = parser.parse_args(base + ["--nvidia-smi", "C:/Tools/nvidia-smi.exe"])
+    command = rb.nvidia_sample_command(args.nvidia_smi)
+    assert command[0] == "C:/Tools/nvidia-smi.exe"
+    assert command[1].startswith("--query-gpu=timestamp,pci.bus_id,")
+    assert command[-2:] == ["--format=csv,nounits", "--loop-ms=1000"]
+
+
 def test_warmup_window():
     rows = rb.parse_presentmon_csv(DATA / "presentmon_v1.csv")
     assert rb.window(rows, 0.04) == [33.4, 16.6]
