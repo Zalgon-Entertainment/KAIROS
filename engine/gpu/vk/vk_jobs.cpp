@@ -20,7 +20,8 @@ namespace mkwvk {
 namespace {
 
 std::mutex mu;
-std::condition_variable work_cv, done_cv;
+// Dormant storm workers must not consume wake-ups intended for the base pool.
+std::condition_variable work_cv, storm_cv, done_cv;
 struct Entry {
     std::function<void()> fn;
     const std::atomic<bool>* flag;   // (what the job sets when done, for jobs_wait to find it while queued)
@@ -85,7 +86,7 @@ void worker(bool extra) {
         std::function<void()> fn;
         {
             std::unique_lock lk(mu);
-            work_cv.wait(lk, [extra] { return !queue.empty() && (!extra || boost.load(std::memory_order_relaxed)); });
+            (extra ? storm_cv : work_cv).wait(lk, [extra] { return !queue.empty() && (!extra || boost.load(std::memory_order_relaxed)); });
             fn = std::move(queue.front().fn);
             queue.pop_front();
             if (demand_pos) demand_pos--;   // (the promoted block's front went)
@@ -110,14 +111,19 @@ void start() {
 } // namespace
 
 void jobs_push(std::function<void()> fn, bool urgent, const std::atomic<bool>* flag) {
-    std::lock_guard lk(mu);
-    if (!started) start();
-    pending++;
-    last_push_frame.store(frame_noted.load(std::memory_order_relaxed), std::memory_order_relaxed);
-    const uint64_t now = frame_noted.load(std::memory_order_relaxed);
-    if (urgent) queue.push_front({std::move(fn), flag, now, true});
-    else queue.push_back({std::move(fn), flag, now, false});
+    bool wake_storm;
+    {
+        std::lock_guard lk(mu);
+        if (!started) start();
+        const uint64_t now = frame_noted.load(std::memory_order_relaxed);
+        if (urgent) queue.push_front({std::move(fn), flag, now, true});
+        else queue.push_back({std::move(fn), flag, now, false});
+        pending++;
+        last_push_frame.store(now, std::memory_order_relaxed);
+        wake_storm = boost.load(std::memory_order_relaxed);
+    }
     work_cv.notify_one();
+    if (wake_storm) storm_cv.notify_one();
 }
 // (issue 496) Intel A750: four of the game's big compute pipelines built at once by Intel's compiler (up to 58 s each) froze
 // the whole PC. One thread builds them one at a time there, below normal priority, beside the shared workers.
@@ -199,7 +205,7 @@ void jobs_set_boost(bool on) {
              base_workers);
     }
     boost.store(on, std::memory_order_relaxed);
-    if (on) work_cv.notify_all();
+    if (on) storm_cv.notify_all();
 }
 void jobs_demand(const std::atomic<bool>& flag) {
     if (!demand_on()) return;

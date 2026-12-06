@@ -4,6 +4,7 @@
 // hold is on. Built against stand-ins for the renderer's headers (tests/test_jobs_wait_runs_queued.py).
 #include "vk_jobs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -63,6 +64,29 @@ int main() {
     gate_cv.notify_all();
     jobs_wait(later);
     jobs_wait(hold_done);
+    // A lone job must wake the base worker even after idle extra workers have joined the pool.
+    std::mutex wake_mu;
+    std::condition_variable wake_cv;
+    int completed = 0;
+    std::vector<double> wake_us;
+    for (int i = 1; i <= 48; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto start = std::chrono::steady_clock::now();
+        jobs_push([&, i] {
+            std::lock_guard lk(wake_mu);
+            completed = i;
+            wake_cv.notify_one();
+        });
+        std::unique_lock lk(wake_mu);
+        if (!wake_cv.wait_for(lk, std::chrono::milliseconds(500), [&] { return completed == i; })) {
+            std::fprintf(stderr, "FAIL: an isolated job stayed queued after storm boost ended (sample %d)\n", i);
+            std::_Exit(EXIT_FAILURE);
+        }
+        wake_us.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::sort(wake_us.begin(), wake_us.end());
+    std::printf("base-worker wake after boost: median %.1f us, max %.1f us (%zu jobs)\n",
+                wake_us[wake_us.size() / 2], wake_us.back(), wake_us.size());
     if (failures) return EXIT_FAILURE;
     std::printf("PASS: the extra storm workers translate only while the hold is on\n");
     std::fflush(stdout);
