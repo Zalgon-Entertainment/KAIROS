@@ -91,9 +91,10 @@ class AstcBatchTests(unittest.TestCase):
         cap = block(self.tex, "uint64_t bcc_configured_cap() {")
         # (MESH1: the default is texcache_pack.h's bc_cache_mb_for, 1024 MB but 512 on integrated GPUs without mesh shaders under
         # 16 GB of RAM: its numbers are tested in test_texcache_pack)
-        self.assertIn("return bc_ram_cache::configured_bytes(def << 20, ram, bcc_adaptive());", cap)
+        self.assertIn("bc_ram_cache::configured_bytes(def << 20, ram, bcc_adaptive())", cap)
         self.assertIn("texcache::bc_cache_mb_for(", cap, "the BC cache's default is not bc_cache_mb_for")
-        self.assertIn("std::max(0, atoi(value)) << 20;", cap, "RX_VK_BC_CACHE_MB=0 does not turn it off")
+        self.assertIn("value ? atoi(value) : automatic_mb;", cap, "explicit values must override the automatic ceiling")
+        self.assertIn("std::max(0, limit_mb) << 20;", cap, "RX_VK_BC_CACHE_MB=0 does not turn it off")
         u = self.upload
         gate = u[u.index("const bool cache_this ="):u.index(";", u.index("const bool cache_this ="))]
         for need in ("bcc_cap()", "astc_batch_on()", "all", "tex.bc", "!tex.bc_resized", "bc_mode(tex.format) != 3"):

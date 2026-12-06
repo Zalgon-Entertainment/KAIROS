@@ -1432,12 +1432,13 @@ bool bcc_adaptive() {
 
 uint64_t bcc_configured_cap() {
     static const uint64_t cap = [] {
-        if (const char* value = getenv("RX_VK_BC_CACHE_MB"))
-            return (uint64_t)std::max(0, atoi(value)) << 20;
         const uint64_t ram = system_ram_bytes();
         const uint64_t def = texcache::bc_cache_mb_for(dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
                                                       dev.mesh_shader, ram);
-        return bc_ram_cache::configured_bytes(def << 20, ram, bcc_adaptive());
+        const int automatic_mb = (int)(bc_ram_cache::configured_bytes(def << 20, ram, bcc_adaptive()) >> 20);
+        const char* value = getenv("RX_VK_BC_CACHE_MB");
+        const int limit_mb = value ? atoi(value) : automatic_mb;
+        return (uint64_t)std::max(0, limit_mb) << 20;
     }();
     return cap;
 }
