@@ -115,9 +115,10 @@ class CppPreflightTests(unittest.TestCase):
         for check_only in (True, False):
             with self.subTest(check_only=check_only), contextlib.ExitStack() as stack:
                 output = io.StringIO()
-                # Keep the real SDK/preflight call chain. Only the successful C probe
-                # and compiler result are substituted; extraction/lifting cannot run.
-                stack.enter_context(mock.patch.dict(sys.modules, {"toolchain": self.toolchain}))
+                # Keep the SDK/preflight call chain with a valid FFmpeg fixture and
+                # a successful C probe. Extraction and lifting must never run.
+                ffmpeg = mock.Mock(need_windows_ffmpeg=mock.Mock(return_value=str(self.root / "ffmpeg")))
+                stack.enter_context(mock.patch.dict(sys.modules, {"toolchain": self.toolchain, "build": ffmpeg}))
                 stack.enter_context(mock.patch.object(sys, "path", list(sys.path)))
                 stack.enter_context(mock.patch.dict(os.environ, {"INCLUDE": "authored-ucrt"}))
                 stack.enter_context(mock.patch.object(make_game, "compile_test",

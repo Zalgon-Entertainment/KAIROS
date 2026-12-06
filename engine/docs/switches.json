@@ -184,7 +184,7 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 544
+     "line": 564
     }
    ],
    "default": "off (unset)",
@@ -226,7 +226,7 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1752
+     "line": 1754
     },
     {
      "path": "third_party/a64-kit/lift/a64_lift.py",
@@ -235,7 +235,7 @@
    ],
    "default": "unset",
    "values": "text",
-   "explanation": "undocumented: nx2/make_game.py:1752 reads it as a path: `env[\"A64_HOT_FUNCS\"] = os.path.join(work, \"hot_funcs.txt\")`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/make_game.py:1754 reads it as a path: `env[\"A64_HOT_FUNCS\"] = os.path.join(work, \"hot_funcs.txt\")`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -3988,11 +3988,11 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2004
+     "line": 2006
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2005
+     "line": 2007
     }
    ],
    "default": "unset",
@@ -4017,11 +4017,11 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2001
+     "line": 2003
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2002
+     "line": 2004
     }
    ],
    "default": "unset",
@@ -4088,13 +4088,13 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 501
+     "line": 520
     }
    ],
    "default": "unset",
-   "values": "text",
-   "explanation": "The free memory is read again as compiles start and end, so a game or browser opened during the build makes later compiles wait\"\"\" def __init__(self): self.cv = threading.Condition() self.running = {} # (per-compile lease: [need, Popen or None]; one source can have several objects) self.reserve = float(os.environ.get(\"HOOKSHOT_MEM_RESERVE_GB\") or 1.5) * 1024 self.floor = max(1, min(4, (os.cpu_count() or 2) // 2)) if os.name == \"nt\" else 1 def enter(self, src): need = mem_need(src) with self.cv: while len(self.running) >= self.floor: free = free_mb() if free is None: break owed = sum(max(0, n - rss_mb(p)) for n, p in self.running.values()) if free - owed - self.reserve >= need: break self.cv.wait(1.0) lease = object() self.running[lease] = [need, None] return lease def started(self, lease, proc): with self.cv: self.running[lease][1] = proc def expected(self, jobs): \"\"\"How many compilers ...",
-   "comment": "The free memory is read again as compiles start and end, so a game or browser opened during the build makes later compiles wait\"\"\" def __init__(self): self.cv = threading.Condition() self.running = {} # (per-compile lease: [need, Popen or None]; one source can have several objects) self.reserve = float(os.environ.get(\"HOOKSHOT_MEM_RESERVE_GB\") or 1.5) * 1024 self.floor = max(1, min(4, (os.cpu_count() or 2) // 2)) if os.name == \"nt\" else 1 def enter(self, src): need = mem_need(src) with self.cv: while len(self.running) >= self.floor: free = free_mb() if free is None: break owed = sum(max(0, n - rss_mb(p)) for n, p in self.running.values()) if free - owed - self.reserve >= need: break self.cv.wait(1.0) lease = object() self.running[lease] = [need, None] return lease def started(self, lease, proc): with self.cv: self.running[lease][1] = proc def expected(self, jobs): \"\"\"How many compilers ...",
+   "values": "text (`True` named)",
+   "explanation": "The CPM cache (RX_CPM) needs an ffmpeg package \" \"with include/libavcodec/avcodec.h and the avcodec, swscale, swresample and avutil .lib files.\") return FFMPEG def ffmpeg_linux(): \"\"\"(linux) FFmpeg's compile and link flags: HOOKSHOT_FFMPEG=<prefix> with static libraries (the AppImage's, with dav1d for OoT's AV1 movies), else the system's through pkg-config; None without either\"\"\" pre = os.environ.get(\"HOOKSHOT_FFMPEG\") if pre and os.path.exists(os.path.join(pre, \"lib\", \"libavcodec.a\")): libs = [os.path.join(pre, \"lib\", \"lib%s.a\" % l) for l in FFMPEG_LIBS] libs += [os.path.join(pre, \"lib\", \"libdav1d.a\")] if os.path.exists(os.path.join(pre, \"lib\", \"libdav1d.a\")) else [] return [\"-I\" + os.path.join(pre, \"include\")], libs + [\"-lm\", \"-lpthread\"] try: names = [\"lib\" + l for l in FFMPEG_LIBS] cflags = subprocess.run([\"pkg-config\", \"--cflags\"] + names, capture_output=True, text=True, ...",
+   "comment": "The CPM cache (RX_CPM) needs an ffmpeg package \" \"with include/libavcodec/avcodec.h and the avcodec, swscale, swresample and avutil .lib files.\") return FFMPEG def ffmpeg_linux(): \"\"\"(linux) FFmpeg's compile and link flags: HOOKSHOT_FFMPEG=<prefix> with static libraries (the AppImage's, with dav1d for OoT's AV1 movies), else the system's through pkg-config; None without either\"\"\" pre = os.environ.get(\"HOOKSHOT_FFMPEG\") if pre and os.path.exists(os.path.join(pre, \"lib\", \"libavcodec.a\")): libs = [os.path.join(pre, \"lib\", \"lib%s.a\" % l) for l in FFMPEG_LIBS] libs += [os.path.join(pre, \"lib\", \"libdav1d.a\")] if os.path.exists(os.path.join(pre, \"lib\", \"libdav1d.a\")) else [] return [\"-I\" + os.path.join(pre, \"include\")], libs + [\"-lm\", \"-lpthread\"] try: names = [\"lib\" + l for l in FFMPEG_LIBS] cflags = subprocess.run([\"pkg-config\", \"--cflags\"] + names, capture_output=True, text=True, ...",
    "documented_in": null,
    "source": "comment at nx2/build.py",
    "documented": true,
@@ -4109,7 +4109,7 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1349
+     "line": 1351
     }
    ],
    "default": "unset",
@@ -4134,7 +4134,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1645
+     "line": 1647
     }
    ],
    "default": "",
@@ -4188,7 +4188,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2016
+     "line": 2018
     }
    ],
    "default": "",
@@ -4288,12 +4288,12 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 1047
+     "line": 1069
     }
    ],
    "default": "off (unset)",
    "values": "on or off (0, false, off, no and empty are off)",
-   "explanation": "undocumented: nx2/build.py:1047 reads it as an on/off switch: `GATE = None if os.environ.get(\"HOOKSHOT_MEM_GATE\") == \"0\" else MemoryGate()`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/build.py:1069 reads it as an on/off switch: `GATE = None if os.environ.get(\"HOOKSHOT_MEM_GATE\") == \"0\" else MemoryGate()`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -4400,23 +4400,15 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1303
+     "line": 1305
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1323
+     "line": 1325
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1410
-    },
-    {
-     "path": "nx2/make_game.py",
-     "line": 1599
-    },
-    {
-     "path": "nx2/make_game.py",
-     "line": 1600
+     "line": 1412
     },
     {
      "path": "nx2/make_game.py",
@@ -4425,6 +4417,14 @@
     {
      "path": "nx2/make_game.py",
      "line": 1602
+    },
+    {
+     "path": "nx2/make_game.py",
+     "line": 1603
+    },
+    {
+     "path": "nx2/make_game.py",
+     "line": 1604
     }
    ],
    "default": "unset",
@@ -4466,12 +4466,12 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1022
+     "line": 1024
     }
    ],
    "default": "off (unset)",
    "values": "on or off (0, false, off, no and empty are off)",
-   "explanation": "undocumented: nx2/make_game.py:1022 reads it as an on/off switch: `if environ.get(\"HOOKSHOT_NO_PREPARE\", \"0\") != \"0\": # (set and not 0, as the game reads HOOKSHOT_NO_UPDATE_CHECK)`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/make_game.py:1024 reads it as an on/off switch: `if environ.get(\"HOOKSHOT_NO_PREPARE\", \"0\") != \"0\": # (set and not 0, as the game reads HOOKSHOT_NO_UPDATE_CHECK)`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -4650,12 +4650,12 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 1126
+     "line": 1148
     }
    ],
    "default": "",
    "values": "text",
-   "explanation": "undocumented: nx2/build.py:1126 reads it as a text value: `sdl = os.environ.get(\"HOOKSHOT_SDL2\", \"\") # (libSDL2-2.0.so.0 beside it, when the AppImage brings one)`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/build.py:1148 reads it as a text value: `sdl = os.environ.get(\"HOOKSHOT_SDL2\", \"\") # (libSDL2-2.0.so.0 beside it, when the AppImage brings one)`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -4754,7 +4754,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 805
+     "line": 807
     }
    ],
    "default": "",
@@ -4800,16 +4800,16 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 1049
+     "line": 1071
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1820
+     "line": 1822
     }
    ],
    "default": "unset",
    "values": "text",
-   "explanation": "undocumented: nx2/build.py:1049 reads it as a text value: `counted, expected, pending = os.environ.get(\"HOOKSHOT_TIMES\"), {}, []`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/build.py:1071 reads it as a text value: `counted, expected, pending = os.environ.get(\"HOOKSHOT_TIMES\"), {}, []`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -4837,7 +4837,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1898
+     "line": 1900
     }
    ],
    "default": "unset",
@@ -4920,7 +4920,7 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 918
+     "line": 940
     },
     {
      "path": "nx2/make_game.py",
@@ -4928,12 +4928,12 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1652
+     "line": 1654
     }
    ],
    "default": "",
    "values": "text",
-   "explanation": "undocumented: nx2/build.py:918 reads it as a text value: `vk_prebuilt = os.environ.get(\"HOOKSHOT_VK_PREBUILT\", \"\")`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/build.py:940 reads it as a text value: `vk_prebuilt = os.environ.get(\"HOOKSHOT_VK_PREBUILT\", \"\")`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -11045,12 +11045,12 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1553
+     "line": 1555
     }
    ],
    "default": "",
    "values": "text",
-   "explanation": "undocumented: nx2/make_game.py:1553 reads it as a text value: `name = (locale.getlocale()[0] or os.environ.get(\"LANG\", \"\")).split(\".\")[0]`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/make_game.py:1555 reads it as a text value: `name = (locale.getlocale()[0] or os.environ.get(\"LANG\", \"\")).split(\".\")[0]`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -11099,11 +11099,11 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1475
+     "line": 1477
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1588
+     "line": 1590
     },
     {
      "path": "scripts/oot_saves.py",
@@ -13223,12 +13223,12 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 820
+     "line": 842
     }
    ],
    "default": "",
    "values": "text",
-   "explanation": "undocumented: nx2/build.py:820 reads it as a text value: `hot_fl = hot_fl + os.environ.get(\"RX_HOT_FLAGS\", \"\").split()`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/build.py:842 reads it as a text value: `hot_fl = hot_fl + os.environ.get(\"RX_HOT_FLAGS\", \"\").split()`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -13244,12 +13244,12 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 817
+     "line": 839
     }
    ],
    "default": "O2",
    "values": "text (`1` named)",
-   "explanation": "undocumented: nx2/build.py:817 reads it as a text value: `hot_fl = [(\"-\" + os.environ.get(\"RX_HOT_OPT\", \"O2\")) if f == \"-\" + a.opt else f for f in fl]`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/build.py:839 reads it as a text value: `hot_fl = [(\"-\" + os.environ.get(\"RX_HOT_OPT\", \"O2\")) if f == \"-\" + a.opt else f for f in fl]`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -13566,7 +13566,7 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 563
+     "line": 583
     },
     {
      "path": "nx2/make_game.py",
@@ -13591,7 +13591,7 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 553
+     "line": 573
     }
    ],
    "default": "off (unset)",
@@ -15037,7 +15037,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1754
+     "line": 1756
     }
    ],
    "default": "",
@@ -15423,11 +15423,11 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 945
+     "line": 967
     },
     {
      "path": "nx2/build.py",
-     "line": 1138
+     "line": 1160
     }
    ],
    "default": "off (unset)",
@@ -15855,7 +15855,7 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 543
+     "line": 563
     }
    ],
    "default": "off (unset)",
@@ -27418,19 +27418,23 @@
    "files": [
     {
      "path": "nx2/build.py",
-     "line": 771
+     "line": 785
     },
     {
      "path": "nx2/build.py",
-     "line": 808
+     "line": 793
     },
     {
      "path": "nx2/build.py",
-     "line": 1033
+     "line": 830
+    },
+    {
+     "path": "nx2/build.py",
+     "line": 1055
     }
    ],
    "default": "off (unset)",
-   "values": "on or off (0, false, off, no and empty are off); the description names `True`",
+   "values": "on or off (0, false, off, no and empty are off)",
    "explanation": "Only the Vulkan back end, with no lift.",
    "comment": null,
    "documented_in": "development.md",
@@ -35392,12 +35396,12 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1473
+     "line": 1475
     }
    ],
    "default": "unset",
    "values": "a path (text)",
-   "explanation": "undocumented: nx2/make_game.py:1473 reads it as a path: `p.add_argument(\"--work\", default=os.path.join(os.environ.get(\"XDG_CACHE_HOME\") or os.path.expanduser(\"~/.cache\"),`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/make_game.py:1475 reads it as a path: `p.add_argument(\"--work\", default=os.path.join(os.environ.get(\"XDG_CACHE_HOME\") or os.path.expanduser(\"~/.cache\"),`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",

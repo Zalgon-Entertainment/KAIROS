@@ -682,6 +682,8 @@ def check_windows_sdk():
     """The compiler is bundled; Microsoft's C library and Windows SDK may not be, by their licences. Found now, not 40 minutes in."""
     if LINUX:
         return check_linux_compiler()
+    from build import need_windows_ffmpeg
+    print("FFmpeg development files: " + need_windows_ffmpeg(), flush=True)
     if bundled_mingw():
         return check_mingw()
     if CROSS:

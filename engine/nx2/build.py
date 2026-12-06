@@ -489,10 +489,29 @@ class MemoryGate:
 GATE = None   # (main's MemoryGate; None: compiles start as the jobs allow)
 
 
-FFMPEG = next((os.path.join(d, n) for d in [os.path.join(r, "ffmpeg") for r in cpm_dirs()] if os.path.isdir(d)
-               for n in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, n, "lib"))
-               and "linux" not in n.lower()), None)   # (hookshot: a cache with both systems' builds, cross-building)
 FFMPEG_LIBS = ("avcodec", "swscale", "swresample", "avutil")
+
+
+def ffmpeg_windows():
+    for root in cpm_dirs():
+        candidates = os.path.join(root, "ffmpeg")
+        if not os.path.isdir(candidates):
+            continue
+        for name in sorted(os.listdir(candidates)):
+            if "linux" in name.lower():
+                continue
+            package = os.path.join(candidates, name)
+            if all(os.path.isfile(os.path.join(package, "include", "lib" + lib, lib + ".h")) and
+                   os.path.isfile(os.path.join(package, "lib", lib + ".lib")) for lib in FFMPEG_LIBS):
+                return package
+    return None
+
+
+def need_windows_ffmpeg():
+    if not FFMPEG:
+        raise SystemExit("FFmpeg development files for Windows are missing. The CPM cache (RX_CPM) needs an ffmpeg package "
+                         "with include/libavcodec/avcodec.h and the avcodec, swscale, swresample and avutil .lib files.")
+    return FFMPEG
 
 
 def ffmpeg_linux():
@@ -514,7 +533,8 @@ def ffmpeg_linux():
 
 if LINUX:
     FFMPEG_LX = ffmpeg_linux()
-    FFMPEG = None
+else:
+    FFMPEG = ffmpeg_windows()
 
 
 def ffmpeg_version_key():
@@ -762,6 +782,8 @@ def main():
     # lift's files; every other file the compile would read must be there, and nothing is compiled. scripts/linux/check_player_build.sh)
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
+    if a.standalone and not (LINUX or a.only or a.dry_run or os.environ.get("RX_VK_ONLY")):
+        need_windows_ffmpeg()
     sa = os.path.join(kit.WORK, "sa")
     gen = os.path.join(sa if a.standalone else kit.WORK, "gen")
     out = os.path.join(sa if a.standalone else kit.WORK, "build")
@@ -1137,7 +1159,7 @@ def main():
                            [win_manifest.write(os.path.join(out, "hookshot_manifest.res"))] +   # (UTF-8 paths: nx2/win_manifest.py)
                            ([toolchain.link_opt("/subsystem:windows"), toolchain.link_opt("/entry:mainCRTStartup")] if os.environ.get("RX_RELEASE") == "1" else []) +   # (no console window)
                            ([os.path.join(WGPU, "lib", "wgpu_native.dll.lib")] if wgpu else []) +
-                           ([os.path.join(FFMPEG, "lib", l + ".lib") for l in ("avcodec", "swscale", "swresample", "avutil")] +
+                           ([os.path.join(FFMPEG, "lib", l + ".lib") for l in FFMPEG_LIBS] +
                             ["-lbcrypt", "-lmfplat", "-lmfuuid", "-lstrmiids", "-lole32"] if FFMPEG else []) +
                            (["-lc++", "-lunwind"] if toolchain.mingw() else []),   # (llvm-mingw: the C++ parts' runtime, linked in; MSVC's comes by itself)
                            capture_output=True, text=True)

@@ -24,12 +24,15 @@ class CpmDiscoveryTests(unittest.TestCase):
         self.bundled = self.tools / "cpm"
         self.legacy = self.tools / "work" / "eg" / ".cache" / "cpm"
 
-    def cache(self, root):
+    def cache(self, root, *, complete=True):
         ffmpeg = root / "ffmpeg" / "authored-version"
         (ffmpeg / "lib").mkdir(parents=True)
-        header = ffmpeg / "include" / "libavcodec" / "avcodec.h"
-        header.parent.mkdir(parents=True)
-        header.write_text("/* authored fixture */\n", encoding="utf-8")
+        for lib in ("avcodec", "swscale", "swresample", "avutil"):
+            header = ffmpeg / "include" / ("lib" + lib) / (lib + ".h")
+            header.parent.mkdir(parents=True)
+            header.write_text("/* authored fixture */\n", encoding="utf-8")
+            if complete:
+                (ffmpeg / "lib" / (lib + ".lib")).touch()
         vulkan = root / "vulkanheaders" / "authored-version"
         header = vulkan / "include" / "vulkan" / "vulkan.h"
         header.parent.mkdir(parents=True)
@@ -91,6 +94,23 @@ class CpmDiscoveryTests(unittest.TestCase):
         expected = self.cache(self.legacy)
         with self.build() as build:
             self.assert_packages(build, expected)
+
+    def test_incomplete_windows_override_falls_back_to_bundle(self):
+        expected = self.cache(self.bundled)
+        override = self.base / "headers without link libraries"
+        self.cache(override, complete=False)
+        with self.build(override) as build:
+            if build.LINUX:
+                self.skipTest("Windows FFmpeg package layout")
+            self.assertEqual(build.need_windows_ffmpeg(), expected["ffmpeg"])
+
+    def test_missing_windows_libraries_fail_during_preflight(self):
+        self.cache(self.bundled, complete=False)
+        with self.build() as build:
+            if build.LINUX:
+                self.skipTest("Windows FFmpeg package layout")
+            with self.assertRaisesRegex(SystemExit, "FFmpeg development files for Windows are missing"):
+                build.need_windows_ffmpeg()
 
 
 if __name__ == "__main__":
