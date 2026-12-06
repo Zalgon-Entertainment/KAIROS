@@ -397,7 +397,6 @@ void pool_destroy(Pooled& p) {
     if (!p.views.empty())   // (RX_VK_REAP: before the image on the reaper's thread, as here)
         reap([views = std::move(p.views)] { for (auto& kv : views) if (kv.second) vkDestroyImageView(dev.device, kv.second, nullptr); });
     destroy_image(p.image, p.allocation);
-    st_pool_destroyed++;
 }
 /// (texture_frame) a dead render target's image the GPU is done with, into the pool
 void pool_put(Dead& d) {
@@ -411,24 +410,54 @@ size_t pool_trim() {
     static const uint64_t normal_idle =
         getenv("RX_VK_POOL_IDLE") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_POOL_IDLE"))) : target_pool::kIdlePresents;
     const uint64_t idle = pool_pressure >= 2 ? std::min(normal_idle, target_pool::kPressureIdlePresents) : normal_idle;
-    std::lock_guard lk(pool_mu);
     const uint64_t full_cap = pool_cap();
     const uint64_t cap = pool_pressure >= 2 ? critical_pool_cap : pool_pressure == 1 ? full_cap / 2 : full_cap;
     const size_t most = pool_pressure ? 64 : 16;
-    size_t n = 0;
-    for (auto it = target_pool.begin(); it != target_pool.end() && n < most;) {
-        auto& v = it->second;
-        for (size_t i = 0; i < v.size() && n < most;) {   // (the oldest of a shape first: the front)
-            if (pool_bytes <= cap && !target_pool::idle_out(frame_no, v[i].since, idle)) {
-                ++i;
-                continue;
+    static thread_local std::vector<Pooled> retired;
+    {
+        std::lock_guard lk(pool_mu);
+        const auto retire = [&](std::vector<Pooled>& images) {
+            Pooled& oldest = images.front();
+            const uint64_t bytes = oldest.bytes;
+            retired.push_back(std::move(oldest));
+            pool_bytes -= std::min(pool_bytes, bytes);
+            images.erase(images.begin());
+            --pool_n;
+        };
+        // Give back expired images first, even when a fresher shape happens to be first in the hash table.
+        for (auto it = target_pool.begin(); it != target_pool.end() && retired.size() < most;) {
+            auto& images = it->second;
+            while (!images.empty() && retired.size() < most &&
+                   (!cap || target_pool::idle_out(frame_no, images.front().since, idle))) {
+                retire(images);
             }
-            pool_destroy(v[i]);
-            pool_bytes -= std::min(pool_bytes, v[i].bytes), pool_n--, n++;
-            v.erase(v.begin() + (ptrdiff_t)i);
+            it = images.empty() ? target_pool.erase(it) : std::next(it);
         }
-        it = v.empty() ? target_pool.erase(it) : std::next(it);
+        if (pool_bytes > cap && retired.size() < most) {
+            using Shape = decltype(target_pool)::iterator;
+            static thread_local std::vector<Shape> oldest;
+            for (auto it = target_pool.begin(); it != target_pool.end(); ++it) oldest.push_back(it);
+            const auto newer = [](const Shape& a, const Shape& b) { return a->second.front().since > b->second.front().since; };
+            std::make_heap(oldest.begin(), oldest.end(), newer);
+            while (!oldest.empty() && pool_bytes > cap && retired.size() < most) {
+                std::pop_heap(oldest.begin(), oldest.end(), newer);
+                const Shape shape = oldest.back();
+                oldest.pop_back();
+                retire(shape->second);
+                if (shape->second.empty()) target_pool.erase(shape);
+                else {
+                    oldest.push_back(shape);
+                    std::push_heap(oldest.begin(), oldest.end(), newer);
+                }
+            }
+            oldest.clear();
+        }
+        st_pool_destroyed += retired.size();
     }
+    // The replay workers can take another shape while the driver destroys these retired images.
+    const size_t n = retired.size();
+    for (Pooled& p : retired) pool_destroy(p);
+    retired.clear();
     return n;
 }
 

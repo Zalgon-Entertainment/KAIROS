@@ -26,11 +26,33 @@ RUN_ALL_ARGS = ["--cxx", "clang++"]
 ROOT = Path(__file__).resolve().parents[1]
 
 FIXTURE = r'''#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
 #include "dead_targets.h"
 #include "target_pool.h"
-using namespace mkwvk;
+namespace dead_targets = mkwvk::dead_targets;
 static int fails;
 #define CHECK(name, cond) do { if (!(cond)) { std::printf("FAIL: %s (line %d)\n", name, __LINE__); fails++; } } while (0)
+struct Pooled { int id; uint64_t bytes, since; };
+struct TrackedMutex {
+    bool held = false;
+    void lock() { CHECK("lock not nested", !held); held = true; }
+    void unlock() { held = false; }
+};
+TrackedMutex pool_mu;
+std::unordered_map<uint64_t, std::vector<Pooled>> target_pool;
+uint64_t frame_no, pool_bytes, pool_n, critical_pool_cap, st_pool_destroyed;
+int pool_pressure;
+uint64_t cap;
+std::vector<int> destroyed;
+uint64_t pool_cap() { return cap; }
+void pool_destroy(Pooled& p) {
+    CHECK("driver destruction is outside the pool lock", !pool_mu.held);
+    destroyed.push_back(p.id);
+}
+// INSERT_TRIM
 int main() {
     CHECK("the pass runs at every tenth present", dead_targets::pass_due(10) && dead_targets::pass_due(20) && dead_targets::pass_due(600));
     for (unsigned long long f = 1; f < 10; f++) CHECK("and at none between", !dead_targets::pass_due(f) && !dead_targets::pass_due(10 + f));
@@ -68,10 +90,31 @@ int main() {
     CHECK("and lets one unused for three go", dead_targets::candidate(13, 10, 3, 500, 500, true));
 
     // (the pool's idle time)
-    CHECK("a pooled image waits 8 presents by default", target_pool::kIdlePresents == 8);
-    CHECK("eight presents in the pool: kept", !target_pool::idle_out(108, 100, target_pool::kIdlePresents));
-    CHECK("nine: given back", target_pool::idle_out(109, 100, target_pool::kIdlePresents));
-    CHECK("RX_VK_POOL_IDLE=120 keeps it for 120", !target_pool::idle_out(220, 100, 120) && target_pool::idle_out(221, 100, 120));
+    CHECK("a pooled image waits 8 presents by default", mkwvk::target_pool::kIdlePresents == 8);
+    CHECK("eight presents in the pool: kept", !mkwvk::target_pool::idle_out(108, 100, mkwvk::target_pool::kIdlePresents));
+    CHECK("nine: given back", mkwvk::target_pool::idle_out(109, 100, mkwvk::target_pool::kIdlePresents));
+    CHECK("RX_VK_POOL_IDLE=120 keeps it for 120", !mkwvk::target_pool::idle_out(220, 100, 120) && mkwvk::target_pool::idle_out(221, 100, 120));
+
+    frame_no = 12;
+    cap = 4;
+    target_pool[1] = {{10, 4, 1}, {11, 4, 12}};
+    target_pool[2] = {{20, 4, 10}};
+    pool_bytes = 12;
+    pool_n = 3;
+    CHECK("trim removes two images and retains the newest shape", pool_trim() == 2);
+    CHECK("oldest expired first, then oldest still within its lifetime", destroyed == (std::vector<int>{10, 20}));
+    CHECK("accounting and ownership match the only retained image", pool_bytes == 4 && pool_n == 1 &&
+          st_pool_destroyed == 2 && target_pool.at(1).front().id == 11);
+
+    pool_pressure = 2;
+    critical_pool_cap = 0;
+    auto& many = target_pool[3];
+    for (int i = 0; i < 80; ++i) many.push_back({100 + i, 1, 12});
+    pool_bytes += 80;
+    pool_n += 80;
+    CHECK("a pressure trim honors the per-present destruction limit", pool_trim() == 64 && pool_n == 17);
+    CHECK("a disabled pool drains the remaining entries next present", pool_trim() == 17 && pool_n == 0 &&
+          pool_bytes == 0 && target_pool.empty());
 
     if (!fails) std::puts("PASS: the dead targets are looked for at every present; the pool's idle images go after 8");
     return fails ? 1 : 0;
@@ -108,7 +151,7 @@ def wiring():
     need('getenv("RX_VK_DEAD_EVERY")' in every and ": 1;" in every, "RX_VK_DEAD_EVERY defaults to 1")
     trim = block(tex, "size_t pool_trim()")
     need('getenv("RX_VK_POOL_IDLE")' in trim and "target_pool::kIdlePresents" in trim, "RX_VK_POOL_IDLE defaults to target_pool.h's")
-    need("!target_pool::idle_out(frame_no, v[i].since, idle)" in trim, "the trim uses target_pool::idle_out")
+    need("target_pool::idle_out(frame_no, images.front().since, idle)" in trim, "the trim uses target_pool::idle_out")
     return fails
 
 
@@ -128,7 +171,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dead-targets-") as temp:
         d = Path(temp)
         src, exe = d / "fixture.cpp", d / "fixture.exe"
-        src.write_text(FIXTURE, encoding="utf-8")
+        production = (ROOT / "gpu" / "vk" / "vk_texture.cpp").read_text(encoding="utf-8")
+        trim = block(production, "size_t pool_trim()").replace("target_pool::", "mkwvk::target_pool::")
+        src.write_text(FIXTURE.replace("// INSERT_TRIM", trim), encoding="utf-8")
         subprocess.run([cxx, "-std=c++17", "-O2", "-I", str(ROOT / "gpu" / "vk"), str(src), "-o", str(exe)], check=True)
         result = subprocess.run([str(exe)], capture_output=True, text=True)
         print(result.stdout, end="")

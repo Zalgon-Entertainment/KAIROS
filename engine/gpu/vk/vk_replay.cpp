@@ -76,6 +76,7 @@
 #include "wait_own.h"   // (RX_VK_WAIT_OWN)
 #include "perf_parts.h"   // (the frame's parts for the performance summary: submit/present scopes, the waits)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
+#include "barrier_counts.h"
 
 namespace mkwvk {
 // (FOOT3) The pipeline cache's count for the log line in log_frame_stats, defined in vk_draw.cpp (the cache's file, and the
@@ -1753,9 +1754,8 @@ T payload(const uint8_t* a, uint32_t bytes) {
     return v;
 }
 
-int64_t st_barriers, st_ub_updates, st_ub_overlays, st_submits;
-std::map<int32_t, int64_t> st_barrier_flags;   // (the game's nvnCommandBufferBarrier bits: how many of each combination, the frame log)
-std::mutex st_barrier_flags_mu;   // (a parallel replay's threads count their barriers too)
+int64_t st_ub_updates, st_ub_overlays, st_submits;
+BarrierCounts st_barrier_flags;
 // ---- events in replay order: the values the stream's signals and the CPU's set, for the GPU's waits on them. The
 // game's three queues order their work with events (a command buffer waits for another queue's to reach a stage);
 // replayed on one queue in the order they were submitted, a waiter submitted before its signaller ran first ----
@@ -3186,16 +3186,13 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const uint8_t* 
             }
             break;
         }
-        case NOP_BARRIER:
+        case NOP_BARRIER: {
             if (dry) break;
-            {
-                const int32_t bits = payload<int32_t>(a, avail);
-                std::lock_guard lk(st_barrier_flags_mu);
-                st_barrier_flags[bits]++;
-            }
+            const int32_t bits = payload<int32_t>(a, avail);
+            st_barrier_flags.add(bits);
             end_pass(cmd);
             {
-                const int32_t bits = payload<int32_t>(a, avail);   // (TICK-057: ORDER_FRAGMENTS(_TILED) and INVALIDATE_TEXTURE only)
+                // (TICK-057: ORDER_FRAGMENTS(_TILED) and INVALIDATE_TEXTURE only)
                 if (game_barrier_narrow_on() && (bits & 0x6) && !(bits & ~0x16)) game_fragment_barrier(cmd);
                 else {
                     // (GPUPOV, RX_VK_BARRIER_HAZARD=1, off by default) the barrier the game asks for here is left out when what
@@ -3207,8 +3204,8 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const uint8_t* 
                     mesh_conv_at_barrier(cmd, p + h.size, end);   // (RX_VK_MESH_CONV=2)
                 }
             }
-            st_barriers++;
             break;
+        }
         // ---- work ----
         case NOP_CLEAR_COLOR:
             if (s.render_enabled && !dry) {
@@ -7373,12 +7370,14 @@ void log_frame_stats() {
              (long long)mirrors, (unsigned long long)mirror_mb, (sync_b - l_sync_b) / 120.0 / 1048576.0,
              (sync_c - l_sync_c) / 120.0, (wb_b - l_wb_b) / 120.0 / 1048576.0);
         l_sync_b = sync_b, l_sync_c = sync_c, l_wb_b = wb_b;
-        static int64_t l_d, l_sk, l_di, l_pass, l_sub, l_up, l_upb, l_bar, l_ubu, l_ubo, l_wait;
+        int64_t barriers = 0;
+        const auto barrier_flags = st_barrier_flags.take(barriers);
+        static int64_t l_d, l_sk, l_di, l_pass, l_sub, l_up, l_upb, l_ubu, l_ubo, l_wait;
         logf("vk: %lld presents, %.1f fps; a frame: %.0f draws (%.0f skipped), %.0f dispatches, %.0f passes, %.0f "
              "barriers, %.0f submits, %.1f uploads (%.1f MB), %.0f ub updates (%.0f overlays), GPU-bound wait %.1f ms; "
              "%lld pipelines (%.0f ms), %lld programs (%lld failed), %zu textures (%llu MB)",
              (long long)presents, 120.0 / secs, (d - l_d) / 120.0, (sk - l_sk) / 120.0, (di - l_di) / 120.0,
-             (passes - l_pass) / 120.0, (st_barriers - l_bar) / 120.0, (st_submits - l_sub) / 120.0,
+             (passes - l_pass) / 120.0, barriers / 120.0, (st_submits - l_sub) / 120.0,
              (up - l_up) / 120.0, (upb - l_upb) / 120.0 / 1048576.0, (st_ub_updates - l_ubu) / 120.0,
              (st_ub_overlays - l_ubo) / 120.0, (st_wait_ns - l_wait) / 120.0 / 1e6, (long long)pl, pms,
              (long long)tr, (long long)fl, texture_count(), (unsigned long long)(texture_bytes() >> 20));
@@ -7409,14 +7408,12 @@ void log_frame_stats() {
             }
             l_made = made, l_left = left, l_relaxed = relaxed;
             std::string fl;   // (NVN's barrier bits: ORDER_PRIMITIVES 1, ORDER_FRAGMENTS 2, ORDER_FRAGMENTS_TILED 4, ORDER_INDIRECT_DATA 8, INVALIDATE_TEXTURE 0x10, _SHADER 0x20, _TEXTURE_DESCRIPTOR 0x40, _ZCULL 0x80)
-            std::lock_guard lk(st_barrier_flags_mu);
-            for (const auto& [bits, n] : st_barrier_flags) {
+            for (const auto& [bits, n] : barrier_flags) {
                 char b[48];
                 snprintf(b, sizeof b, " %#x: %.1f;", (unsigned)bits, n / 120.0);
                 fl += b;
             }
             logf("vk: a frame: the game's barriers by their NVN flags:%s", fl.c_str());
-            st_barrier_flags.clear();
         }
         if (hazard_audit_on() || hazard_mode() != 0) {   // (GPUPOV) the barriers that separate no hazard, and the ones left out
             static int64_t l[4][5], lf, lk;
@@ -7547,7 +7544,7 @@ void log_frame_stats() {
         }
         l_gpu = st_gpu_ns, st_gpu_max_ns = 0;
         gprof_report(120);
-        l_d = d, l_sk = sk, l_di = di, l_pass = passes, l_sub = st_submits, l_up = up, l_upb = upb, l_bar = st_barriers;
+        l_d = d, l_sk = sk, l_di = di, l_pass = passes, l_sub = st_submits, l_up = up, l_upb = upb;
         l_ubu = st_ub_updates, l_ubo = st_ub_overlays, l_wait = st_wait_ns;
         fps_t = now, fps_n = 0;
     }
