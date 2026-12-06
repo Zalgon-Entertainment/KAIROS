@@ -7576,7 +7576,7 @@ void status_tick() {
                           "t_s,gpu_ms,late_wait_ms,late_waits,submit_ms,present_ms,qsubmit_ms,dispatch_ms,astc,tex_made,scatter_mb,"
                           "vram_mb,astc_again,astc_mtexels,"
                           // (TICK-053: the upload command buffers' GPU time, the gaps between recordings on the queue)
-                          "gpu_up_ms,gpu_gap_ms,late_fix_ms\n");
+                          "gpu_up_ms,gpu_gap_ms,late_fix_ms,vram_budget_mb\n");
         return f;
     }();
     // (TICK-051) seconds since the process started, for the bench's 66 s cut: the steady clock's offset from the creation time
@@ -7610,7 +7610,7 @@ void status_tick() {
         uint64_t vused = 0, vallowed = 0;
         vram_usage_now(&vused, &vallowed);
         fprintf(trace, "%llu,%.2f,%lld,%.2f,%lld,%.1f,%lld,%.2f,%zu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%llu,"
-                       "%.3f,%.2f,%.2f,%lld,%.2f,%.2f,%.2f,%.2f,%lld,%llu,%.2f,%llu,%lld,%.2f,%.2f,%.2f,%.2f\n",
+                       "%.3f,%.2f,%.2f,%lld,%.2f,%.2f,%.2f,%.2f,%lld,%llu,%.2f,%llu,%lld,%.2f,%.2f,%.2f,%.2f,%llu\n",
                 (unsigned long long)frames, (now_ns - last_ns) / 1e6, (long long)(pw - l_pw), pwms - l_pwms, (long long)(ps - l_ps),
                 tr - l_tr, (long long)(up - l_up), (upb - l_upb) / 1048576.0, texture_count(), dp(PROF_MEMSYNC), dp(PROF_PIPE),
                 dp(PROF_UPLOAD), dp(PROF_PROGRAM), dp(PROF_SLOTWAIT), (st_wait_ns - l_wait) / 1e6, dp(PROF_DRAW), dp(PROF_DESC),
@@ -7619,7 +7619,7 @@ void status_tick() {
                 dp(PROF_SUBMIT), dp(PROF_PRESENT), dp(PROF_QSUBMIT), dp(PROF_DISPATCH), (long long)(astc - l_astc),
                 (unsigned long long)(made - l_made_t), (sc - l_sc) / 1048576.0, (unsigned long long)(vused >> 20),
                 (long long)(again - l_again), (texels - l_texels) / 1e6, (st_gpu_up_ns - l_gpu_up) / 1e6, (st_gpu_gap_ns - l_gpu_gap) / 1e6,
-                (st_lf_wait_ns.load(std::memory_order_relaxed) - l_lf_wait) / 1e6);
+                (st_lf_wait_ns.load(std::memory_order_relaxed) - l_lf_wait) / 1e6, (unsigned long long)(vallowed >> 20));
         l_gpu_t = st_gpu_ns, l_late_ns = late_ns, l_late_n = late_n, l_sc = sc, l_astc = astc, l_made_t = made; l_again = again, l_texels = texels;
         l_gpu_up = st_gpu_up_ns, l_gpu_gap = st_gpu_gap_ns, l_lf_wait = st_lf_wait_ns.load(std::memory_order_relaxed);
         l_gone = gone;

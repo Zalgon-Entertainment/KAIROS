@@ -64,7 +64,7 @@ class FrameTraceTests(unittest.TestCase):
     def test_tick051_columns(self):
         cols = self.header()
         for c in ("t_s", "gpu_ms", "late_wait_ms", "late_waits", "submit_ms", "present_ms", "qsubmit_ms", "astc",
-                  "tex_made", "scatter_mb", "vram_mb", "astc_again", "astc_mtexels"):
+                  "tex_made", "scatter_mb", "vram_mb", "astc_again", "astc_mtexels", "vram_budget_mb"):
             self.assertIn(c, cols)
         self.assertEqual(cols[:2], ["frame", "ms"], "the first columns moved: tools reading the trace would misread it")
 
