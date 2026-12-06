@@ -19,8 +19,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--headers',type=Path,required=True);p.add_argument('--cxx',default='clang++');a=p.parse_args()
     text=(ROOT/'gpu/vk/vk_texture.cpp').read_text(encoding='utf-8')
     start=text.index('    const VkFormatProperties fp = format_props(x.format);')
-    end=text.index('    if (x.type == VK_IMAGE_TYPE_2D',start)
-    flags=text[start:end]
+    end=text.index('    if (depth)',start)
+    # The fixture only exercises compressed formats, so compile just their branch.
+    compressed=block(text,'    } else {\n        // Raw storage views')
+    flags=text[start:end]+compressed[compressed.index('{'):]
     fixture=r'''#define VK_NO_PROTOTYPES
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -74,7 +76,7 @@ int main() {
         {VK_FORMAT_BC5_UNORM_BLOCK,VK_FORMAT_R32G32B32A32_UINT,16},{VK_FORMAT_BC7_UNORM_BLOCK,VK_FORMAT_R32G32B32A32_UINT,16}};
     int storage_views=0,target_views=0;
     for(auto c:cases){
-        Texture x{};x.format=c.compressed;x.type=VK_IMAGE_TYPE_2D;x.samples=VK_SAMPLE_COUNT_1_BIT;x.bc=true;x.width=32;x.height=16;x.depth=1;x.layers=2;bool depth=false;int bpb=c.bytes;
+        Texture x{};x.format=c.compressed;x.type=VK_IMAGE_TYPE_2D;x.samples=VK_SAMPLE_COUNT_1_BIT;x.bc=true;x.width=32;x.height=16;x.depth=1;x.layers=2;int bpb=c.bytes;
 ''' +flags+r'''
         const bool storage=(x.usage & VK_IMAGE_USAGE_STORAGE_BIT)!=0;
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};ci.flags=flags;ci.imageType=VK_IMAGE_TYPE_2D;ci.format=x.format;

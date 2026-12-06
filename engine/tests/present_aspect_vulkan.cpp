@@ -28,6 +28,7 @@ std::atomic<bool> present_native_pq{false};
 VkImageView framegen_scaled_view() { return VK_NULL_HANDLE; }
 VkImage framegen_hdr(VkCommandBuffer,VkImageView,uint32_t,uint32_t,const int*,uint32_t,uint32_t,bool) { return VK_NULL_HANDLE; }
 void full_barrier(VkCommandBuffer,const char* = nullptr) {}
+void logf(const char* message) { std::fputs(message, stderr); }
 // @PRODUCTION_HELPERS@
 void record_actual(VkCommandBuffer command,VkImage src,uint32_t sw,uint32_t sh,const int* crop,VkImage dst) {
     struct { VkCommandBuffer cmd; } f{command};
