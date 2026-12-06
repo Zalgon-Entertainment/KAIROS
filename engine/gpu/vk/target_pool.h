@@ -22,6 +22,11 @@ inline constexpr uint64_t kMinMB = 256, kMaxMB = 768;
 inline constexpr uint64_t kIdlePresents = 8;
 inline constexpr uint64_t kPressureIdlePresents = 2;
 
+inline uint64_t image_block_bytes(uint64_t other, uint64_t local_bytes, bool discrete, bool overridden) {
+    constexpr uint64_t mib = 1ull << 20;
+    return !overridden && discrete && local_bytes > 0 && local_bytes <= 6656 * mib ? 64 * mib : other;
+}
+
 /// The default bound in MB for a driver allowance of `allowed` bytes (0: not known, the minimum)
 inline uint64_t default_mb(uint64_t allowed) {
     if (!allowed) return kMinMB;

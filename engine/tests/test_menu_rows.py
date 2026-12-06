@@ -52,6 +52,47 @@ def check_sources():
     need("upscaler_mode() != ur::DLAA" in block(menu, "const char* hn_dlss_pre_bloom(int v, int variant)"), "its help follows the mode")
 
 
+def check_setup(cxx, folder):
+    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    start = menu.index("struct VisibleRows {")
+    end = menu.index("std::atomic<bool> open_now", start)
+    fixture = r'''
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <iterator>
+#include <cstdio>
+enum MenuTab { TAB_GRAPHICS, TAB_GAMEPLAY, TAB_SETUP };
+struct Options { int output_res, dlss, resolution, dlss_model, fps_limit, framegen, vsync, show_fps; } opts;
+struct Row { MenuTab tab; int* value; };
+const Row rows[] = {{TAB_GRAPHICS, &opts.dlss}, {TAB_GRAPHICS, &opts.dlss_model},
+                    {TAB_GRAPHICS, &opts.output_res}, {TAB_GRAPHICS, &opts.resolution},
+                    {TAB_GAMEPLAY, &opts.show_fps}, {TAB_GRAPHICS, &opts.fps_limit},
+                    {TAB_GRAPHICS, &opts.framegen}, {TAB_GRAPHICS, &opts.vsync}};
+constexpr int kRows = std::size(rows);
+int tab_selected[3]{};
+bool model_visible = true;
+bool row_shown(int i) { return i != 1 || model_visible; }
+''' + menu[start:end] + r'''
+int main() {
+    if (tab_row_count(TAB_SETUP) != 8 || tab_row_to_global(TAB_SETUP, 0) != 2 ||
+        tab_row_to_global(TAB_SETUP, 7) != tab_row_to_global(TAB_GAMEPLAY, 0)) return 1;
+    *rows[tab_row_to_global(TAB_SETUP, 7)].value = 2;
+    if (opts.show_fps != 2) return 2;
+    const int fps_limit = tab_row_to_global(TAB_SETUP, 4);
+    model_visible = false;
+    reselect(TAB_SETUP, fps_limit);
+    if (tab_row_count(TAB_SETUP) != 7 || tab_selected[TAB_SETUP] != 3 ||
+        tab_row_to_global(TAB_SETUP, tab_selected[TAB_SETUP]) != fps_limit) return 3;
+    std::puts("PASS: Setup shares settings with other tabs and keeps selection as rows hide");
+}
+'''
+    src, exe = folder / "setup.cpp", folder / "setup.exe"
+    src.write_text(fixture, encoding="utf-8")
+    subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="g++")
@@ -62,6 +103,7 @@ def main():
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests" / "test_menu_rows.cpp"),
                         "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
+        check_setup(args.cxx, Path(tmp))
     print("PASS: the menu's dependent rows")
 
 

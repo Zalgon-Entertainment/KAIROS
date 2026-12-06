@@ -1634,11 +1634,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2680
+     "line": 2673
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2684
+     "line": 2677
     }
    ],
    "default": "off (unset)",
@@ -1659,7 +1659,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2676
+     "line": 2669
     }
    ],
    "default": "0 (unset)",
@@ -1680,7 +1680,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2665
+     "line": 2658
     }
    ],
    "default": "unset",
@@ -5696,7 +5696,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2860
+     "line": 2853
     }
    ],
    "default": "0 (unset)",
@@ -5843,11 +5843,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2869
+     "line": 2862
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2877
+     "line": 2870
     },
     {
      "path": "host/nn_vi.c",
@@ -5922,11 +5922,11 @@
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2869
+     "line": 2862
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2877
+     "line": 2870
     },
     {
      "path": "host/nn_vi.c",
@@ -6270,7 +6270,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2971
+     "line": 2964
     },
     {
      "path": "host/display.c",
@@ -6703,11 +6703,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 123
+     "line": 124
     },
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 703
+     "line": 711
     },
     {
      "path": "host/hos_hostsplit.c",
@@ -6716,7 +6716,7 @@
    ],
    "default": "off (unset)",
    "values": "on or off (0, false, off, no and empty are off)",
-   "explanation": "undocumented: gpu/vk/vk_vma.cpp:123 (in `tag_mapped()`) reads it as an on/off switch: `static const bool named = getenv(\"HOS_HOST_SPLIT\") != nullptr || ledger_on();`. No comment in the source says what it changes.",
+   "explanation": "undocumented: gpu/vk/vk_vma.cpp:124 (in `tag_mapped()`) reads it as an on/off switch: `static const bool named = getenv(\"HOS_HOST_SPLIT\") != nullptr || ledger_on();`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -6925,7 +6925,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 3121
+     "line": 3114
     },
     {
      "path": "host/nn_hid.c",
@@ -8560,7 +8560,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2753
+     "line": 2746
     }
    ],
    "default": "unset",
@@ -8581,7 +8581,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2756
+     "line": 2749
     },
     {
      "path": "host/hos_main.c",
@@ -8690,7 +8690,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2861
+     "line": 2854
     },
     {
      "path": "host/nn_applet.c",
@@ -9239,7 +9239,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2859
+     "line": 2852
     }
    ],
    "default": "0 (unset)",
@@ -10576,7 +10576,7 @@
     },
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 206
+     "line": 207
     }
    ],
    "default": "unset",
@@ -10832,11 +10832,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 481
+     "line": 484
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 516
+     "line": 519
     },
     {
      "path": "host/hos_wide_ui.c",
@@ -16505,7 +16505,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 818
+     "line": 826
     }
    ],
    "default": "on (unless set to 0, false, off or no)",
@@ -17697,12 +17697,12 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 412
+     "line": 420
     }
    ],
    "default": "16",
    "values": "a whole number",
-   "explanation": "undocumented: gpu/vk/vk_vma.cpp:412 (in `big_image_bytes()`) reads it as a number: `static const uint64_t big = (uint64_t)(getenv(\"RX_VK_BIG_IMAGE_MB\") ? std::max(0, atoi(getenv(\"RX_VK_BIG_IMAGE_MB\")))...`. No comment in the source says what it changes.",
+   "explanation": "undocumented: gpu/vk/vk_vma.cpp:420 (in `big_image_bytes()`) reads it as a number: `static const uint64_t big = (uint64_t)(getenv(\"RX_VK_BIG_IMAGE_MB\") ? std::max(0, atoi(getenv(\"RX_VK_BIG_IMAGE_MB\")))...`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -17718,7 +17718,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 642
+     "line": 650
     }
    ],
    "default": "off (unset)",
@@ -19904,7 +19904,7 @@
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 319
+     "line": 322
     }
    ],
    "default": "unset",
@@ -19946,11 +19946,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 355
+     "line": 358
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2852
+     "line": 2845
     }
    ],
    "default": "unset",
@@ -21359,15 +21359,15 @@
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 473
+     "line": 476
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 540
+     "line": 543
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 570
+     "line": 573
     }
    ],
    "default": "off (unset)",
@@ -21577,7 +21577,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2622
+     "line": 2615
     }
    ],
    "default": "unset",
@@ -21954,7 +21954,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2846
+     "line": 2839
     }
    ],
    "default": "0 (unset)",
@@ -22138,7 +22138,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 150
+     "line": 151
     }
    ],
    "default": "unset",
@@ -22859,7 +22859,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2848
+     "line": 2841
     }
    ],
    "default": "unset",
@@ -22968,7 +22968,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 441
+     "line": 449
     }
    ],
    "default": "off (unset)",
@@ -22989,7 +22989,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 234
+     "line": 235
+    },
+    {
+     "path": "gpu/vk/vk_vma.cpp",
+     "line": 270
     }
    ],
    "default": "the engine's own value",
@@ -23010,7 +23014,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 306
+     "line": 314
     }
    ],
    "default": "unset",
@@ -23031,7 +23035,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 329
+     "line": 337
     }
    ],
    "default": "64",
@@ -23052,7 +23056,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 325
+     "line": 333
     }
    ],
    "default": "512",
@@ -23081,15 +23085,15 @@
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 473
+     "line": 476
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 540
+     "line": 543
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 570
+     "line": 573
     }
    ],
    "default": "off (unset)",
@@ -24107,12 +24111,12 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 475
+     "line": 483
     }
    ],
    "default": "off (unset)",
    "values": "on or off (0, false, off, no and empty are off)",
-   "explanation": "undocumented: gpu/vk/vk_vma.cpp:475 (in `create_image_()`) reads it as an on/off switch: `if (getenv(\"RX_VK_LOG_DEDICATED\") && told++ < 200)`. No comment in the source says what it changes.",
+   "explanation": "undocumented: gpu/vk/vk_vma.cpp:483 (in `create_image_()`) reads it as an on/off switch: `if (getenv(\"RX_VK_LOG_DEDICATED\") && told++ < 200)`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -24883,7 +24887,7 @@
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2840
+     "line": 2833
     }
    ],
    "default": "2",
@@ -24925,7 +24929,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 680
+     "line": 688
     }
    ],
    "default": "on (unless set to 0, false, off or no)",
@@ -25097,7 +25101,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 3178
+     "line": 3171
     }
    ],
    "default": "unset",
@@ -26555,12 +26559,12 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 481
+     "line": 489
     }
    ],
    "default": "off (unset)",
    "values": "on or off (0, false, off, no and empty are off)",
-   "explanation": "undocumented: gpu/vk/vk_vma.cpp:481 (in `create_image_()`) reads it as an on/off switch: `static const bool no_pool = getenv(\"RX_VK_NO_IMAGE_POOL\") != nullptr;`. No comment in the source says what it changes.",
+   "explanation": "undocumented: gpu/vk/vk_vma.cpp:489 (in `create_image_()`) reads it as an on/off switch: `static const bool no_pool = getenv(\"RX_VK_NO_IMAGE_POOL\") != nullptr;`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -27853,7 +27857,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2847
+     "line": 2840
     }
    ],
    "default": "0 (unset)",
@@ -27874,7 +27878,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 360
+     "line": 363
     },
     {
      "path": "gpu/vk/vk_replay.cpp",
@@ -30079,7 +30083,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 534
+     "line": 542
     }
    ],
    "default": "unset",
@@ -30368,7 +30372,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2854
+     "line": 2847
     }
    ],
    "default": "0 (unset)",
@@ -30431,7 +30435,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 36
+     "line": 37
     }
    ],
    "default": "off (unset)",
@@ -32603,7 +32607,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 246
+     "line": 247
     }
    ],
    "default": "off (unset)",
@@ -32687,7 +32691,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 811
+     "line": 819
     }
    ],
    "default": "0",
@@ -32876,11 +32880,11 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2728
+     "line": 2721
     },
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2853
+     "line": 2846
     }
    ],
    "default": "unset",
@@ -32922,7 +32926,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2727
+     "line": 2720
     }
    ],
    "default": "off (unset)",
@@ -33428,7 +33432,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 3150
+     "line": 3143
     }
    ],
    "default": "unset",
@@ -33596,7 +33600,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_menu.cpp",
-     "line": 2856
+     "line": 2849
     }
    ],
    "default": "0 (unset)",
@@ -33755,7 +33759,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_vma.cpp",
-     "line": 422
+     "line": 430
     }
    ],
    "default": "0",

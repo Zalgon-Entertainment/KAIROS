@@ -1,8 +1,5 @@
-// (hookshot) How the overlays look (vk_menu.cpp draws the Insert menu, the FPS counter and the start-up screen with these): in
-// the style of the game's own pause and options screens, so they sit naturally over it. Our own drawing on ImGui's draw lists
-// (no texture, icon or ornament of the game's); the font is the game's own menu font from the player's files, else Libertinus
-// (vk_imgui.cpp). Sizes are points of a 720-line window times the unit (unit()). Every text sits on its own background at a
-// contrast of 4.5:1 or more (WCAG), a white game pixel behind at worst: gold only for the selected value, with dark text on it.
+// KAIROS's settings and status overlays use graphite panels and a cool highlight for the selected control.
+// Sizes are points of a 720-line window times unit(). The layout supports mouse, keyboard and controllers.
 #pragma once
 
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -23,13 +20,13 @@ inline ImU32 alpha(ImU32 c, float k) {
 }
 
 // ---- the palette ----
-constexpr ImU32 kInk = rgba(240, 232, 214), kInkBright = rgba(255, 250, 240), kSoft = rgba(214, 204, 184), kDim = rgba(168, 156, 136),
-                kGold = rgba(222, 152, 40), kGoldHi = rgba(238, 168, 52), kGoldInk = rgba(36, 24, 8), kAccent = rgba(214, 170, 96),
-                kEdge = rgba(122, 98, 64, 150), kCellDark = rgba(30, 25, 19, 246), kCellName = rgba(60, 47, 32, 240),
-                kCellNameSel = rgba(92, 70, 42, 248), kBronze = rgba(84, 64, 38), kColumn = rgba(34, 26, 17, 228),
-                kBannerTop = rgba(184, 146, 96, 246), kBanner = rgba(176, 138, 88, 246), kBannerInk = rgba(46, 30, 12),
-                kBannerEdge = rgba(70, 48, 24), kTabInset = rgba(84, 56, 30, 250), kBox = rgba(36, 28, 19, 248),
-                kBoxEdge = rgba(122, 98, 64, 220), kBar = rgba(22, 17, 11, 232), kListen = rgba(150, 120, 40);
+constexpr ImU32 kInk = rgba(232, 236, 247), kInkBright = rgba(249, 250, 255), kSoft = rgba(183, 193, 214), kDim = rgba(150, 160, 181),
+                kGold = rgba(170, 186, 233), kGoldHi = rgba(196, 209, 250), kGoldInk = rgba(22, 27, 45), kAccent = rgba(170, 188, 239),
+                kEdge = rgba(76, 86, 111, 170), kCellDark = rgba(18, 22, 32, 250), kCellName = rgba(28, 33, 47, 250),
+                kCellNameSel = rgba(44, 53, 78, 253), kBronze = rgba(50, 59, 83), kColumn = rgba(19, 23, 34, 236),
+                kBannerTop = rgba(13, 16, 25, 250), kBanner = rgba(13, 16, 25, 250), kBannerInk = rgba(207, 215, 234),
+                kBannerEdge = rgba(58, 68, 92), kTabInset = rgba(40, 48, 72, 254), kBox = rgba(24, 29, 42, 252),
+                kBoxEdge = rgba(76, 87, 115, 220), kBar = rgba(12, 15, 23, 246), kListen = rgba(59, 76, 128);
 constexpr int kDimAlpha = 185;   // (the game behind the menu)
 
 /// The unit: pixels per point. By the window's height and the Menu size (0 Auto, 1 Small, 2 Medium, 3 Large; Auto is Large
@@ -132,16 +129,12 @@ inline void flourish(Ctx& c, float x0, float x1, float y, ImU32 col) {
     }
     diamond(c, ImVec2(m, y), 2.2f * s, alpha(col, 0.8f));
 }
-/// The selection: a bright outline with a soft warm-white glow around it
+/// The selection outline, drawn once even when several surfaces are visible.
 inline void glow(Ctx& c, ImVec2 a0, ImVec2 b0) {
     const float s = c.s;
-    for (int i = 6; i >= 1; i--)
-        c.d->AddRect(a0 - ImVec2(i * 1.5f * s, i * 1.5f * s), b0 + ImVec2(i * 1.5f * s, i * 1.5f * s), rgba(255, 244, 220, 12 + 4 * (6 - i)),
-                     2 * s, 2.2f * s);
-    c.d->AddRect(a0 - ImVec2(1.5f * s, 1.5f * s), b0 + ImVec2(1.5f * s, 1.5f * s), kInkBright, 2 * s, 3 * s);
+    c.d->AddRect(a0, b0, kAccent, 2 * s, std::max(1.0f, 1.4f * s));
 }
-/// A gold fill, lighter at its top
-inline void gold(Ctx& c, ImVec2 a0, ImVec2 b0) { c.d->AddRectFilledMultiColor(a0, b0, kGoldHi, kGoldHi, kGold, kGold); }
+inline void gold(Ctx& c, ImVec2 a0, ImVec2 b0) { c.d->AddRectFilled(a0, b0, kGoldHi); }
 
 // ---- the button prompts: the keys, or a controller's buttons by position (any layout: the dot lit) ----
 enum Glyph { kUpDown, kLeftRight, kTabs, kConfirm, kBack, kKey };
@@ -242,12 +235,11 @@ inline float prompt_bar(Ctx& c, const Prompt* list, int n) {
     prompts(k, ImVec2(c.w - c.safe - pw - 10 * s, py + (ph - kh) * 0.5f), list, n, true);
     return py - 12 * s;
 }
-/// The tan banner across the top, hh pixels high, its dark lower edge
+/// The settings header and its lower rule.
 inline void banner(Ctx& c, float hh) {
     const float s = c.s;
-    c.d->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(c.w, hh), kBannerTop, kBannerTop, kBanner, kBanner);
-    c.d->AddRectFilled(ImVec2(0, hh - 3 * s), ImVec2(c.w, hh), kBannerEdge);
-    c.d->AddLine(ImVec2(0, hh - 4 * s), ImVec2(c.w, hh - 4 * s), rgba(226, 192, 138, 140), std::max(1.0f, s));
+    c.d->AddRectFilled(ImVec2(0, 0), ImVec2(c.w, hh), kBanner);
+    c.d->AddLine(ImVec2(0, hh - s), ImVec2(c.w, hh - s), kBannerEdge, std::max(1.0f, s));
 }
 /// A box (the help, the restart question): opaque, a fine edge, a soft shadow
 inline void box(Ctx& c, ImVec2 a, ImVec2 b) {
@@ -255,13 +247,11 @@ inline void box(Ctx& c, ImVec2 a, ImVec2 b) {
     c.d->AddRectFilled(a, b, kBox);
     c.d->AddRect(a, b, kBoxEdge, 0, 1.5f * c.s);
 }
-/// A button as the game's pause menu draws its own: a warm cell with a fine inner frame; selected, gold with the outline
+/// A button with the same focus treatment as the setting cells.
 inline void button(Ctx& c, ImVec2 a0, ImVec2 b0, const char* label, bool sel) {
     const float s = c.s;
     if (sel) gold(c, a0, b0);
     else c.d->AddRectFilled(a0, b0, kCellName);
-    c.d->AddRect(a0 + ImVec2(4 * s, 4 * s), b0 - ImVec2(4 * s, 4 * s), sel ? rgba(36, 24, 8, 60) : rgba(190, 154, 98, 90), 0,
-                 std::max(1.0f, s));
     c.d->AddRect(a0, b0, kBannerEdge, 0, std::max(1.0f, s));
     ImFont* f = sel ? c.f.strong : c.f.body;
     text_mid_centre(c, f, 20 * s, (a0.x + b0.x) * 0.5f, (a0.y + b0.y) * 0.5f, sel ? kGoldInk : kInk, label);

@@ -17,6 +17,7 @@ FIXTURE = r'''#include <cstdio>
 #include "target_pool.h"
 using mkwvk::target_pool::default_mb;
 using mkwvk::target_pool::critical_reuse_cap;
+using mkwvk::target_pool::image_block_bytes;
 static int fails;
 static void expect(unsigned long long allowed_mb, unsigned long long want) {
     const unsigned long long got = default_mb(allowed_mb << 20);
@@ -31,6 +32,15 @@ static void expect_critical(unsigned cap, unsigned used, unsigned allowed, unsig
     }
 }
 int main() {
+    constexpr uint64_t mib = 1ull << 20;
+    if (image_block_bytes(128 * mib, 6144 * mib, true, false) != 64 * mib ||
+        image_block_bytes(128 * mib, 8192 * mib, true, false) != 128 * mib ||
+        image_block_bytes(128 * mib, 6144 * mib, false, false) != 128 * mib ||
+        image_block_bytes(96 * mib, 6144 * mib, true, true) != 96 * mib ||
+        image_block_bytes(128 * mib, 0, true, false) != 128 * mib) {
+        std::puts("FAIL: render-target block sizing");
+        fails++;
+    }
     if (default_mb(0) != 256) { std::printf("FAIL: an unknown allowance: %llu MB\n", (unsigned long long)default_mb(0)); fails++; }
     expect(2048, 256);    // (a 4 GB laptop card's allowance and less: the old bound)
     expect(3300, 275);

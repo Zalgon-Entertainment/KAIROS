@@ -10,6 +10,7 @@
 #include "vk_ledger.h"
 #include "vk_menu.h"
 #include "vram_allowance.h"
+#include "target_pool.h"
 #include <vk_mem_alloc.h>
 #include <algorithm>
 #include <atomic>
@@ -259,9 +260,16 @@ VmaPool target_images_pool() {
     if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
-    pi.blockSize = kImageBlock;
+    uint64_t local_bytes = 0;
+    for (uint32_t h = 0; h < dev.memory.memoryHeapCount; ++h)
+        if (dev.memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            local_bytes += dev.memory.memoryHeaps[h].size;
+    // A smaller render-target block on low-VRAM discrete GPUs reduces unused committed memory.
+    // Explicit block sizing still wins, and the normal allocator remains the fallback for large targets.
+    pi.blockSize = target_pool::image_block_bytes(kImageBlock, local_bytes,
+        dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, getenv("RX_VK_IMAGE_BLOCK_MB") != nullptr);
     if (vmaCreatePool(vma, &pi, &target_image_pool) != VK_SUCCESS) target_image_pool = VK_NULL_HANDLE;
-    logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u)%s", (unsigned long long)(kImageBlock >> 20),
+    logf("vk: render targets' images from blocks of their own (%llu MB, memory type %u)%s", (unsigned long long)(pi.blockSize >> 20),
          type, target_image_pool ? "" : ": not made");
     return target_image_pool;
 }

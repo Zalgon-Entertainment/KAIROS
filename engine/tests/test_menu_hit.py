@@ -21,11 +21,16 @@ def read(*parts):
 
 def sources():
     menu, api, backend = read("gpu", "vk", "vk_menu.cpp"), read("gpu", "vk", "vk_api.h"), read("host", "rx_backend.c")
+    options_bar = read("gpu", "vk", "vk_options_bar.h")
     win, sdl = read("host", "display.c"), read("host", "posix", "display_sdl.c")
     if '#include "vk_menu_hit.h"' not in menu or "hits.at(" not in menu or "hits.clear(" not in menu or "hits.drag(" not in menu:
         raise SystemExit("the menu does not hit-test with vk_menu_hit.h's record of what it drew")
-    for part in ("kTabPrev", "kTabNext", "kTab", "kRow", "kCtlRow", "kCtlCell", "kListLine", "kButton"):
-        if not re.search(r"hits\.add\([^;]*menu_hit::%s\b" % part, menu):
+    if not re.search(r"draw_options_bar\([^;]+\bhits\);", menu):
+        raise SystemExit("the tab strip does not use the options menu's hit map")
+    targets = (("kTabPrev", options_bar), ("kTabNext", options_bar), ("kTab", options_bar),
+               *((part, menu) for part in ("kRow", "kCtlRow", "kCtlCell", "kListLine", "kButton")))
+    for part, source in targets:
+        if not re.search(r"hits\.add\([^;]*menu_hit::%s\b" % part, source):
             raise SystemExit("the menu draws a control it does not record (menu_hit::%s): the mouse cannot reach it" % part)
     if "PostMessageA(app_window(), WM_APP + 8" not in menu:
         raise SystemExit("the menu does not tell the window it opened or closed")

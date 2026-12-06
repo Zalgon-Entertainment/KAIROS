@@ -18,6 +18,7 @@
 // Later keeps the saved settings for the next start and is not asked again until they change; Restart now saves and
 // closes the window as the player would, and the game starts again (WM_APP + 9: host/hos_relaunch.c).
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <utility>
@@ -40,6 +41,7 @@
 #include "oot_cheat_items.h"
 #include "vk_progress.h"   // (StartupView, version_text: the start-up screen)
 #include "vk_startup_ui.h"
+#include "vk_options_bar.h"
 #include "vk_imgui.h"   // (the renderer's side of the overlay: begin, fonts, logo, record)
 #include "vk_ui.h"
 #include "vk_menu_keys.h"   // (which gamepad buttons confirm and go back: those A and B are bound to)         // (how it looks: Dear ImGui, vk_imgui.h)
@@ -77,7 +79,8 @@ enum MenuTab {
     TAB_GAMEPLAY = 1,
     TAB_CONTROLS = 2,
     TAB_DEBUG = 3,   // (the OoT debug tools of #785, a tab of their own)
-    TAB_COUNT = 4,
+    TAB_SETUP = 4,
+    TAB_COUNT = 5,
     TAB_MOTION = TAB_COUNT    // (hookshot: not a tab of the strip, the Motion page that the Controls tab's Motion row
                               // opens: one past the strip's tabs, so a tab added before TAB_COUNT moves it along)
 };
@@ -1371,8 +1374,8 @@ const char* cheat_confirm(int i) {
 }
 constexpr int kRows = sizeof rows / sizeof rows[0];
 
-int cur_tab = TAB_GRAPHICS;
-int tab_selected[TAB_COUNT + 1] = {0, 0, 0, 0, 0};   // (and the Motion page's)
+int cur_tab = TAB_SETUP;
+int tab_selected[TAB_COUNT + 1]{};   // (and the Motion page's)
 bool is_motion_row(const Row& r) { return r.tab == TAB_CONTROLS && !r.value && !strcmp(r.name, "Motion"); }
 // (HeyListen, after Longshot 79a34381) the Graphics tab's PsychoV35 reset all: an action, not a page
 bool is_psychov35_reset_row(const Row& r) { return !r.value && r.tab == TAB_GRAPHICS && !strcmp(r.name, "PsychoV35 reset all"); }
@@ -1455,28 +1458,48 @@ bool row_shown(int i) {
            (v != &opts.hdr_contrast || mrow::contrast_shown(hdr_now(), opts.hdr_tonemap)) &&
            (strncmp(rows[i].name, "PsychoV35 ", 10) || mrow::psychov35_shown(hdr_now(), opts.hdr_tonemap));
 }
-int tab_row_count(int t) {
-    int c = 0;
-    for (int i = 0; i < kRows; i++) if (rows[i].tab == (MenuTab)t && row_shown(i)) c++;
-    return c;
+struct VisibleRows {
+    std::array<int, kRows> indices{};
+    int count = 0;
+};
+
+VisibleRows visible_rows(int tab) {
+    VisibleRows selected;
+    if (tab == TAB_SETUP) {
+        // Setup is a view of existing rows, so visibility, value changes and persistence stay shared.
+        static const auto shortcuts = [] {
+            const int* const settings[] = {&opts.output_res, &opts.dlss, &opts.resolution, &opts.dlss_model,
+                                          &opts.fps_limit, &opts.framegen, &opts.vsync, &opts.show_fps};
+            std::array<int, std::size(settings)> indices;
+            indices.fill(-1);
+            for (size_t n = 0; n < indices.size(); ++n)
+                for (int i = 0; i < kRows; ++i)
+                    if (rows[i].value == settings[n]) { indices[n] = i; break; }
+            return indices;
+        }();
+        for (const int index : shortcuts)
+            if (index >= 0 && row_shown(index)) selected.indices[selected.count++] = index;
+    } else {
+        for (int i = 0; i < kRows; ++i)
+            if (rows[i].tab == (MenuTab)tab && row_shown(i)) selected.indices[selected.count++] = i;
+    }
+    return selected;
 }
 
+int tab_row_count(int t) { return visible_rows(t).count; }
+
 int tab_row_to_global(int t, int local_idx) {
-    int count = 0;
-    for (int i = 0; i < kRows; i++) {
-        if (rows[i].tab == (MenuTab)t && row_shown(i)) {
-            if (count == local_idx) return i;
-            count++;
-        }
-    }
-    return 0;
+    const auto visible = visible_rows(t);
+    return local_idx >= 0 && local_idx < visible.count ? visible.indices[local_idx] : 0;
 }
 
 /// The cursor on global row g of tab t after rows were hidden or shown above or below it (a row is shown only while the setting it
 /// depends on is on): the same row stays selected. A hidden row leaves the cursor where it was (it is clamped when drawn)
 void reselect(int t, int g) {
-    const int at = mrow::local_index(kRows, g, [&](int i) { return rows[i].tab == (MenuTab)t && row_shown(i); });
-    if (at >= 0) tab_selected[t] = at;
+    const auto visible = visible_rows(t);
+    const auto end = visible.indices.begin() + visible.count;
+    const auto at = std::find(visible.indices.begin(), end, g);
+    if (at != end) tab_selected[t] = (int)(at - visible.indices.begin());
 }
 
 std::atomic<bool> open_now{false};
@@ -1774,7 +1797,7 @@ void set_row(Row& r, int v, int dir, bool keep = true) {
 /// set_row from the menu's input: the cursor stays on its row when the change hides or shows the rows above it (a row that depends
 /// on the one changed: the tone mapper under HDR, Frame generation by under Frame generation)
 void change_row(Row& r, int v, int dir, bool keep = true) {
-    const int cursor_row = r.tab == cur_tab ? tab_row_to_global(cur_tab, tab_selected[cur_tab]) : -1;
+    const int cursor_row = (r.tab == cur_tab || cur_tab == TAB_SETUP) ? tab_row_to_global(cur_tab, tab_selected[cur_tab]) : -1;
     set_row(r, v, dir, keep);
     if (cursor_row >= 0) reselect(cur_tab, cursor_row);
 }
@@ -1911,7 +1934,7 @@ std::string keys_text(int button) {
     return t.empty() ? "None" : t;
 }
 
-// ---- what is drawn: Dear ImGui over the window's image (vk_imgui.h) in the game's own style (vk_ui.h). Built anew at each
+// ---- what is drawn: Dear ImGui over the window's image (vk_imgui.h) in the KAIROS style (vk_ui.h). Built anew at each
 // present while something shows, from the menu's state (menu_tick and menu_record run on the presenting thread, one at a time:
 // present_image's lock); nothing at all while nothing shows ----
 std::mutex startup_mu;   // (the start-up screen's view, set from its own thread)
@@ -1925,7 +1948,7 @@ float scroll_at[TAB_MOTION + 2];   // (the first row shown, eased toward the sel
                                    // the Controls page: kControlsSlot)
 constexpr int kControlsSlot = TAB_MOTION + 1;
 int wheel_rows[TAB_MOTION + 2];   // (the mouse wheel's notches since the last drawing, a slot each: scroll_rows scrolls by them)
-int scrolled_to[TAB_MOTION + 2] = {-1, -1, -1, -1, -1, -1};   // (the selection scroll_rows last brought into view)
+int scrolled_to[TAB_MOTION + 2] = {-1, -1, -1, -1, -1, -1, -1};   // (the selection scroll_rows last brought into view)
 float scroll_want[TAB_MOTION + 2];   // (where scroll_at is going: the wheel moves it, a new selection too)
 float ease_step = 0;     // (this drawing's share of the way: the time since the last one)
 
@@ -2131,7 +2154,7 @@ void slider_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* value, int permille
     c.d->AddRect(a, b, ui::kEdge, 0, std::max(1.0f, s));
     if (sel) ui::gold(c, a + ImVec2(in, in), b - ImVec2(in, in));
     const float x0 = a.x + in + 24 * s, x1 = b.x - in - 24 * s, xv = x0 + (x1 - x0) * permille / 1000.0f, ty = b.y - in - 5.5f * s;
-    const ImU32 track = sel ? ui::rgba(36, 24, 8, 80) : ui::rgba(255, 255, 255, 40), done = sel ? ui::kGoldInk : ui::kAccent;
+    const ImU32 track = sel ? ui::alpha(ui::kGoldInk, 0.32f) : ui::rgba(255, 255, 255, 40), done = sel ? ui::kGoldInk : ui::kAccent;
     c.d->AddRectFilled(ImVec2(x0, ty - 1.5f * s), ImVec2(x1, ty + 1.5f * s), track, 1.5f * s);
     c.d->AddRectFilled(ImVec2(x0, ty - 1.5f * s), ImVec2(xv, ty + 1.5f * s), done, 1.5f * s);
     ui::diamond(c, ImVec2(xv, ty), 4.5f * s, done);
@@ -2159,51 +2182,21 @@ std::string restart_line(ui::Ctx& c, float px, float width) {
 
 void draw_options(ui::Ctx& c) {
     const float s = c.s, hh = banner_h(c);
-    ui::banner(c, hh);
-    // the tabs in the banner: dark ink on the tan, the shown one light on a dark inset; the tab keys at their ends (a click there
-    // is the previous or the next tab)
-    const char* const tab_titles[TAB_COUNT] = {"Graphics", "Gameplay", "Controls", "Debug"};
-    float tw[TAB_COUNT], total = 0;
-    for (int i = 0; i < TAB_COUNT; i++) tw[i] = ui::size_of(c.f.heading, 23 * s, tab_titles[i]).x + 56 * s, total += tw[i];
-    float x = (c.w - total) * 0.5f;
-    const float ty = hh * 0.5f + s;
-    const char* const keys[2] = {c.pad ? "L" : "Q", c.pad ? "R" : "E"};
-    for (int i = 0; i < 2; i++) {
-        const float cw = 26 * s, cx = i ? x + total + 22 * s : x - 22 * s - cw;
-        const bool hover = hover_tab == TAB_COUNT + i;
-        c.d->AddRectFilled(ImVec2(cx, ty - 13 * s), ImVec2(cx + cw, ty + 13 * s), hover ? ui::kTabInset : ui::kBannerInk, 3 * s);
-        ui::text_mid_centre(c, c.f.strong, 14 * s, cx + cw * 0.5f, ty, ui::kInk, keys[i]);
-        hits.add(i ? cx - 10 * s : 0, 0, i ? c.w : cx + cw + 10 * s, hh, i ? menu_hit::kTabNext : menu_hit::kTabPrev, -1);
-    }
-    for (int i = 0; i < TAB_COUNT; i++) {
-        const bool shown = i == (cur_tab == TAB_MOTION ? TAB_CONTROLS : cur_tab);   // (the Motion page: under Controls)
-        if (shown || i == hover_tab) {
-            c.d->AddRectFilled(ImVec2(x, 0), ImVec2(x + tw[i], hh - 3 * s), shown ? ui::kTabInset : ui::alpha(ui::kTabInset, 0.35f));
-            if (shown) {
-                c.d->AddLine(ImVec2(x + 1, 0), ImVec2(x + 1, hh - 3 * s), ui::rgba(52, 34, 16), std::max(1.0f, s));
-                c.d->AddLine(ImVec2(x + tw[i] - 1, 0), ImVec2(x + tw[i] - 1, hh - 3 * s), ui::rgba(52, 34, 16), std::max(1.0f, s));
-            }
-        }
-        ui::text_mid(c, c.f.heading, 23 * s, x + 28 * s, ty, shown ? ui::kInkBright : ui::kBannerInk, tab_titles[i]);
-        hits.add(x, 0, x + tw[i], hh, menu_hit::kTab, i);
-        x += tw[i];
-    }
-    {   // (which build, at the banner's left, so a report can say it without opening the log; the release alone when the whole
-        // line would run into the tabs)
-        std::string ver = std::string("HeyListen ") + HOOKSHOT_VERSION;
-        const float room = (c.w - total) * 0.5f - 60 * s - c.safe;
-        if (ui::size_of(c.f.body, 15 * s, ver.c_str()).x > room && ver.find(" (") != std::string::npos) ver.resize(ver.find(" ("));
-        if (ui::size_of(c.f.body, 15 * s, ver.c_str()).x <= room) ui::text_mid(c, c.f.body, 15 * s, c.safe, ty, ui::kBannerInk, ver.c_str());
-    }
+    const char* const tab_titles[TAB_COUNT] = {"Graphics", "Gameplay", "Controls", "Debug", "Setup"};
+    const int active_tab = cur_tab == TAB_MOTION ? TAB_CONTROLS : cur_tab;
+    draw_options_bar(c, hh, tab_titles, TAB_SETUP, active_tab, hover_tab, "KAIROS", hits);
     // the rows, in the column; the help beside it
     float cx0, cx1, hx0, hx1;
     bool narrow;
     columns(c, &cx0, &cx1, &hx0, &hx1, &narrow);
     column(c, cx0, cx1, hh);
-    const int count = tab_row_count(cur_tab), sel = tab_selected[cur_tab];
-    const Row& selr = rows[tab_row_to_global(cur_tab, sel)];
+    const auto visible = visible_rows(cur_tab);
+    const int count = visible.count;
+    if (!count) return;
+    const int sel = std::clamp(tab_selected[cur_tab], 0, count - 1);
+    const Row& selr = rows[visible.indices[sel]];
     const char* hint = selr.value && selr.hint ? selr.hint(*selr.value, -1) : nullptr;
-    const std::string pending_line = (cur_tab == TAB_GRAPHICS || cur_tab == TAB_DEBUG) && restart_pending() ? restart_line(c, 16 * s, hx1 - hx0 - 66 * s) : "";
+    const std::string pending_line = (cur_tab == TAB_SETUP || cur_tab == TAB_GRAPHICS || cur_tab == TAB_DEBUG) && restart_pending() ? restart_line(c, 16 * s, hx1 - hx0 - 66 * s) : "";
     static float help_tall = 0, help_tall_w = 0;
     if (help_tall_w != hx1 - hx0) help_tall_w = hx1 - hx0, help_tall = measure_help(c, hx1 - hx0 - 48 * s);
     // (a row that opens a page (Motion, Controls, Open debug tools): A or Enter opens it; Restart and Quit: A or Enter twice)
@@ -2244,7 +2237,7 @@ void draw_options(ui::Ctx& c) {
     for (int i = 0; i < count; i++) {
         const float y = top + (i - first) * pitch;
         if (y + rh < top - 8 * s || y > bottom + 8 * s) continue;
-        const Row& r = rows[tab_row_to_global(cur_tab, i)];
+        const Row& r = rows[visible.indices[i]];
         if (r.heading) {   // (a section's title: gold, a rule after it to the column's end; no cell, nothing to click)
             const float ty = y + rh * 0.62f, tw = ui::size_of(c.f.heading, 19 * s, r.name).x;
             ui::text_mid(c, c.f.heading, 19 * s, rx0 + 2 * s, ty, ui::kGoldHi, r.name);
@@ -2546,7 +2539,7 @@ float menu_ox = 0;   // (the menu's column's left edge in the window: more than 
 /// middle (a window of 16:9 or narrower: the whole of it). The pages draw from 0 as on 16:9; their vertices and clip
 /// rectangles are moved over after, and menu_tick moves the mouse back by menu_ox before it tests the hits
 void draw_menu(ui::Ctx& c) {
-    c.d->AddRectFilled(ImVec2(0, 0), ImVec2(c.w, c.h), ui::rgba(8, 5, 2, ui::kDimAlpha));   // (the game behind, dimmed)
+    c.d->AddRectFilled(ImVec2(0, 0), ImVec2(c.w, c.h), ui::rgba(5, 7, 12, ui::kDimAlpha));   // (the game behind, dimmed)
     ui::Ctx k = c;
     k.w = std::min(c.w, std::floor(c.h * 16.0f / 9.0f + 0.5f));
     menu_ox = std::floor((c.w - k.w) * 0.5f);
