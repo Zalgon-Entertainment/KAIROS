@@ -638,19 +638,38 @@ uint64_t allocation_size(VmaAllocation allocation) {
     return info.size;
 }
 bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool host_visible, VkBuffer& buffer,
-                   VmaAllocation& allocation, void** mapped, bool dedicated) {
+                   VmaAllocation& allocation, void** mapped, bool dedicated, bool system_ram_only) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size;
     bi.usage = usage;
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO;
     if (host_visible) ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    if (system_ram_only) {
+        uint32_t types = 0;
+        for (uint32_t i = 0; i < dev.memory.memoryTypeCount; ++i) {
+            const auto& type = dev.memory.memoryTypes[i];
+            if ((type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+                !(dev.memory.memoryHeaps[type.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+                types |= 1u << i;
+        }
+        if (!types) return false;
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        ai.memoryTypeBits = types;   // never put a system-RAM upload over the GPU's BAR
+        if (dev.memory_budget) ai.flags |= VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+    }
     // (a buffer with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT gets VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT from VMA:
     // vma_init sets VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT)
     static const bool blocks = getenv("RX_VK_BLOCK_BUFFERS") != nullptr;
     if (dedicated && !blocks) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     VmaAllocationInfo info{};
     if (vmaCreateBuffer(vma, &bi, &ai, &buffer, &allocation, &info) != VK_SUCCESS) return false;
+    if (system_ram_only && !info.pMappedData) {
+        vmaDestroyBuffer(vma, buffer, allocation);
+        buffer = VK_NULL_HANDLE;
+        allocation = nullptr;
+        return false;
+    }
     if (mapped) *mapped = info.pMappedData;
     tag_mapped(info, mem_kind_tag);
     note_alloc(allocation, mem_kind_tag);

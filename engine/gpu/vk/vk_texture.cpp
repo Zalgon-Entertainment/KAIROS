@@ -614,6 +614,7 @@ struct Arena {
     VmaAllocation allocation = nullptr;
     uint8_t* mapped = nullptr;
     uint64_t size = 0, used = 0, value = 0;   // value: the last submission that reads it
+    bool system_ram = false;
     std::chrono::steady_clock::time_point used_at;   // (when it last staged something)
 };
 std::vector<Arena> arenas;
@@ -648,6 +649,19 @@ bool write_history_on() {
 }  // namespace
 uint64_t gpu_wrote_into(Texture& tex);
 namespace {
+bool staging_ram_available() {
+    static const bool enabled = [] {
+        // Prefer system RAM for upload arenas on discrete NVIDIA GPUs with up to 6.5 GiB of VRAM.
+        if (const char* e = getenv("RX_VK_STAGING_SYSTEM_RAM")) return atoi(e) != 0;   // (0: the original placement)
+        const uint64_t vram = device_vram_bytes();
+        return dev.props.vendorID == 0x10de && dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+               vram && vram <= (6656ull << 20);
+    }();
+    if (!enabled) return false;
+    const uint64_t avail = ram_avail_mb();
+    return avail != UINT64_MAX && avail >= 2048;
+}
+
 Staging staging(uint64_t n, uint64_t align = 256) {
     // Separate slices may already be read by submitted parallel segments. A flush must not share their cache atom.
     align = std::max<uint64_t>(align, dev.props.limits.nonCoherentAtomSize);
@@ -673,9 +687,13 @@ Staging staging(uint64_t n, uint64_t align = 256) {
     void* m = nullptr;
     MemKindScope mem_kind_(MemKind::Staging);   // (TICK-038: RX_VK_RES_LOG)
     const auto t_make = std::chrono::steady_clock::now();
-    if (!create_buffer(a.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, a.buffer,
-                       a.allocation, &m) || !m)
+    constexpr auto usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    a.system_ram = staging_ram_available() && create_buffer(a.size, usage, true, a.buffer, a.allocation, &m, false, true);
+    if (!a.system_ram && !create_buffer(a.size, usage, true, a.buffer, a.allocation, &m)) return {};
+    if (!m) {
+        destroy_buffer(a.buffer, a.allocation);
         return {};
+    }
     {   // (hookshot: what making a staging arena costs the replay thread: on a card with resizable BAR it is VRAM the driver hands
         // out, and a scene change made several right after the idle ones were freed)
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_make).count();
@@ -690,8 +708,35 @@ Staging staging(uint64_t n, uint64_t align = 256) {
     arenas.push_back(a);
     static int logged;
     if (logged++ < 4 || arenas.size() % 16 == 0)
-        logf("vk: staging arenas: %zu (%llu MB in this one)", arenas.size(), (unsigned long long)(a.size >> 20));
+        logf("vk: staging arenas: %zu (%llu MB in this one%s)", arenas.size(), (unsigned long long)(a.size >> 20),
+             a.system_ram ? ", system RAM" : "");
     return {a.buffer, 0, a.mapped, a.allocation};
+}
+
+uint64_t trim_staging_arenas(uint64_t completed, uint64_t keep, bool explicit_keep, bool ram_room) {
+    const uint64_t ram_keep = explicit_keep ? keep : 128ull << 20;
+    static const int64_t idle_s = getenv("RX_VK_STAGING_IDLE_S") ? atoll(getenv("RX_VK_STAGING_IDLE_S")) : 30;
+    static const int64_t burst_s = getenv("RX_VK_STAGING_BURST_S") ? atoll(getenv("RX_VK_STAGING_BURST_S")) : 2;
+    const auto now = std::chrono::steady_clock::now();
+    uint64_t kept_ram = 0, kept_other = 0;
+    for (auto it = arenas.begin(); it != arenas.end();) {
+        const bool idle = it->value <= completed && it->value != rec_value;
+        const auto age = now - it->used_at;
+        const bool stale = idle_s && age > std::chrono::seconds(idle_s);
+        const bool recent = burst_s && age < std::chrono::seconds(burst_s);
+        const bool warm = recent && (it->system_ram ? ram_room : !pool_pressure);
+        const uint64_t baseline = it->system_ram ? (ram_room ? ram_keep : 0) : keep;
+        const uint64_t allowed = warm ? std::max<uint64_t>(baseline, 256ull << 20) : baseline;
+        uint64_t& kept = it->system_ram ? kept_ram : kept_other;
+        if (idle && (it->size > kArena || kept + it->size > allowed || stale)) {
+            destroy_buffer(it->buffer, it->allocation);
+            it = arenas.erase(it);
+            continue;
+        }
+        kept += it->size;
+        ++it;
+    }
+    return kept_ram + kept_other;
 }
 
 // ---- the GPU ASTC decoder (Eden's) ----
@@ -6485,30 +6530,9 @@ void texture_frame(uint64_t completed) {
             uint64_t used = 0, allowed = 0;
             return (vram_usage(&used, &allowed) && allowed <= (6ull << 30) + (512ull << 20) ? 64ull : 256ull) << 20;
         }();
-        uint64_t kept = 0;
-        for (auto it = arenas.begin(); it != arenas.end();) {
-            const bool idle = it->value <= completed && it->value != rec_value;
-            // (and one nothing has staged into for 30 s: Kokiri Forest's gameplay stages next to nothing, and the 64 MB it kept are VRAM
-            // behind the BAR. A load makes one again. RX_VK_STAGING_IDLE_S=<n>: that long, 0: kept)
-            static const int64_t idle_s = getenv("RX_VK_STAGING_IDLE_S") ? atoll(getenv("RX_VK_STAGING_IDLE_S")) : 30;
-            const bool stale = idle_s && std::chrono::steady_clock::now() - it->used_at > std::chrono::seconds(idle_s);
-            // (and up to 256 MB of the ones staged into in the last 2 s stay whatever `keep` is. An arena is free for reuse once
-            // the GPU finished the submission that read it, which is after the next frame staged, so frames that stage in a row
-            // need two taking turns: with 64 MB kept, the idle one of the two went at every second present and the frame after
-            // made a 64 MB arena again, 9 to 41 ms each on a Steam Deck. RX_VK_STAGING_BURST_S=<n>: that long, 0: as before)
-            // (not while VRAM is near what the driver allows, pool_pressure as the frame before left it: on a card of 6.5 GB or
-            // less the arenas are VRAM behind the BAR, and the 192 MB more would come off what the load's textures need)
-            static const int64_t burst_s = getenv("RX_VK_STAGING_BURST_S") ? atoll(getenv("RX_VK_STAGING_BURST_S")) : 2;
-            const bool recent = burst_s && !pool_pressure && std::chrono::steady_clock::now() - it->used_at < std::chrono::seconds(burst_s);
-            const uint64_t allowed = recent ? std::max<uint64_t>(keep, 256ull << 20) : keep;
-            if (idle && (it->size > kArena || kept + it->size > allowed || stale)) {
-                destroy_buffer(it->buffer, it->allocation);
-                it = arenas.erase(it);
-                continue;
-            }
-            kept += it->size;
-            ++it;
-        }
+        static const bool explicit_keep = getenv("RX_VK_STAGING_KEEP_MB") != nullptr;
+        // Keep two completed 64 MB arenas in system RAM so successive uploads can take turns even under VRAM pressure.
+        const uint64_t kept = arenas.empty() ? 0 : trim_staging_arenas(completed, keep, explicit_keep, staging_ram_available());
         if (frame_no % 600 == 0) {   // (the process's memory now and then: what the host side holds)
             PROCESS_MEMORY_COUNTERS_EX pm{};
             pm.cb = sizeof pm;

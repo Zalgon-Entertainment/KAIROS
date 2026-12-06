@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Sacrappy
 
-// tests/test_staging_burst.py puts vk_texture.cpp's staging() and texture_frame's give-back loop where ACTUAL is and
+// tests/test_staging_burst.py puts vk_texture.cpp's staging() and trim_staging_arenas() where ACTUAL is and
 // runs the cases below: frames that stage, then present, on a clock the fixture moves.
 #include <vulkan/vulkan.h>
 #include <algorithm>
@@ -34,7 +34,11 @@ unsigned makes = 0, destroys = 0;
 uint8_t mapped_stand_in;   // (never written: the cases only count arenas)
 uint64_t rec_value = 1, completed_value = 0;
 struct { VkPhysicalDeviceProperties props{}; } dev;
-bool create_buffer(uint64_t, VkBufferUsageFlags, bool, VkBuffer& b, VmaAllocation& a, void** map) {
+bool use_system_ram = false, ram_room = true, fail_system_ram = false, explicit_keep = false;
+bool staging_ram_available() { return use_system_ram && ram_room; }
+bool create_buffer(uint64_t, VkBufferUsageFlags, bool, VkBuffer& b, VmaAllocation& a, void** map,
+                   bool = false, bool system_ram_only = false) {
+    if (system_ram_only && fail_system_ram) return false;
     a = new VmaAllocation_T;
     b = reinterpret_cast<VkBuffer>(a);
     *map = &mapped_stand_in;
@@ -68,7 +72,7 @@ void frame(const std::vector<uint64_t>& pieces, int64_t ms = 33) {
     rec_value++;
     for (uint64_t n : pieces) require(staging(n).buffer != VK_NULL_HANDLE, "a piece is staged");
     completed_value = rec_value - 1;
-    give_back(completed_value, keep);
+    trim_staging_arenas(completed_value, keep, explicit_keep, staging_ram_available());
     now_ns += ms * 1'000'000;
 }
 uint64_t held() {
@@ -131,6 +135,49 @@ int run(int argc, char** argv) {
         frame({60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB});
         frame({});
         require(held() == 256 * MB, "room again: at most 256 MB of the arenas just used are kept");
+    } else if (test == "ram" || test == "legacy") {
+        pool_pressure = 2;
+        use_system_ram = test == "ram";
+        for (int i = 0; i < 20; i++) frame({1 * MB});
+        printf("20 upload frames at VRAM pressure (%s): %u arenas made, %u destroyed\n", argv[1], makes, destroys);
+        frame({});
+        if (use_system_ram) {
+            require(makes == 2 && destroys == 0 && held() == 128 * MB, "two upload arenas survive VRAM pressure");
+            require(arenas[0].system_ram && arenas[1].system_ram, "both retained arenas use system RAM");
+        } else {
+            require(makes > 2 && held() == 64 * MB, "legacy staging keeps one arena under VRAM pressure");
+        }
+    } else if (test == "ram_cap") {
+        pool_pressure = 2;
+        use_system_ram = true;
+        frame({60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB});
+        frame({});
+        require(held() == 256 * MB, "system RAM burst stays warm up to 256 MB during VRAM pressure");
+        frame({}, 2300);
+        frame({});
+        require(held() == 128 * MB, "system RAM burst settles to 128 MB");
+        frame({}, 31000);
+        frame({});
+        require(arenas.empty() && destroys == makes, "idle system RAM returned after 30 seconds");
+    } else if (test == "ram_low") {
+        use_system_ram = true;
+        frame({1 * MB});
+        ram_room = false;
+        require(trim_staging_arenas(completed_value, keep, explicit_keep, staging_ram_available()) == 64 * MB,
+                "low system RAM does not free an in-flight arena");
+        frame({});
+        require(arenas.empty() && destroys == 1, "low system RAM frees a completed arena");
+        frame({1 * MB});
+        require(!arenas.front().system_ram, "low system RAM uses legacy allocation");
+    } else if (test == "ram_fallback") {
+        use_system_ram = fail_system_ram = true;
+        frame({1 * MB});
+        require(makes == 1 && !arenas.front().system_ram, "system RAM allocation failure falls back to legacy allocation");
+    } else if (test == "ram_keep_override") {
+        use_system_ram = explicit_keep = true;
+        frame({60 * MB, 60 * MB}, 2300);
+        frame({});
+        require(held() == 64 * MB, "explicit keep limit also applies to system RAM after the burst");
     } else {
         require(false, "a known case");
     }

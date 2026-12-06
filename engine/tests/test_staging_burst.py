@@ -7,9 +7,9 @@ staged. So frames that stage in a row need two arenas taking turns. A card of 6.
 arenas between loads (texture_frame), one arena: the idle one of the two went at every second present, and the next
 frame made a 64 MB arena again (9 to 41 ms of the replay thread on a Steam Deck, where it is system memory the driver
 clears). Arenas staged into in the last 2 s now stay, up to 256 MB of them, unless VRAM is near what the driver allows
-(pool_pressure). RX_VK_STAGING_BURST_S=0: as before.
+(pool_pressure). System RAM arenas can stay warm under VRAM pressure when there is enough RAM.
 
-Cuts staging() and texture_frame's give-back loop out of gpu/vk/vk_texture.cpp into tests/staging_burst_test.cpp and
+Cuts staging() and trim_staging_arenas() out of gpu/vk/vk_texture.cpp into tests/staging_burst_test.cpp and
 runs frames against them on a clock of the fixture's.
 
 python -I -B tests/test_staging_burst.py --headers <Vulkan-Headers/include> [--cxx g++]
@@ -39,18 +39,14 @@ def main():
     if tex.count(arena) != 1:
         raise SystemExit("vk_texture.cpp's arenas are no longer 64 MB: update this test")
     frame = block(tex, "void texture_frame(")
-    loop = block(frame, "for (auto it = arenas.begin(); it != arenas.end();) {")
-    for needle in ("const bool idle = it->value <= completed && it->value != rec_value;", "destroy_buffer(it->buffer, it->allocation);",
-                   "kept += it->size;", "const bool recent = burst_s && !pool_pressure && "):
-        if needle not in loop:
-            raise SystemExit("texture_frame's give-back loop no longer has: " + needle)
+    trim = block(tex, "uint64_t trim_staging_arenas(")
     if "st_arena_makes.load()" not in frame:
         raise SystemExit("texture_frame's memory line no longer says how many staging arenas were made")
-    if frame.index("completed_value = completed;") > frame.index(loop):
+    if frame.index("completed_value = completed;") > frame.index("trim_staging_arenas(completed, keep, explicit_keep, staging_ram_available())"):
         raise SystemExit("texture_frame gives arenas back before it notes what the GPU completed: update this test's frame()")
     actual = block(tex, "struct Arena {") + ";\nstd::vector<Arena> arenas;\n" + arena + "\n"
     actual += block(tex, "struct Staging {") + ";\n" + block(tex, "Staging staging(")
-    actual += "\nuint64_t give_back(uint64_t completed, uint64_t keep) {\n    uint64_t kept = 0;\n    " + loop + "\n    return kept;\n}\n"
+    actual += "\n" + trim
     actual = actual.replace("std::chrono::steady_clock", "Clock")
     fixture = (ROOT / "tests/staging_burst_test.cpp").read_text(encoding="utf-8").replace("/* ACTUAL */", actual)
     with tempfile.TemporaryDirectory(prefix="staging-burst-") as temp:
@@ -59,7 +55,8 @@ def main():
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-I" + str(a.headers), str(cpp), "-o", str(exe)], check=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_STAGING_")}
-        for case in ("consecutive", "settles", "cap", "big", "keep256", "short"):
+        for case in ("consecutive", "settles", "cap", "big", "keep256", "short", "ram", "legacy", "ram_cap", "ram_low",
+                     "ram_fallback", "ram_keep_override"):
             subprocess.run([str(exe), case], check=True, timeout=15, env=env)
         for case in ("consecutive", "cap", "big"):   # (the switch back)
             subprocess.run([str(exe), case], check=True, timeout=15, env={**env, "RX_VK_STAGING_BURST_S": "0"})

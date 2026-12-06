@@ -18,15 +18,21 @@ using VmaAllocation = VmaAllocation_T*;
 using VmaAllocator = int;
 VmaAllocator vma = 0;
 std::vector<std::unique_ptr<VmaAllocation_T>> allocations;
-bool coherent = false, fail_buffer = false;
+bool coherent = false, fail_buffer = false, unmapped_buffer = false;
 uint64_t rec_value = 1, completed_value = 0;
 struct { VkPhysicalDeviceProperties props{}; } dev;
 int flushes = 0;
-bool create_buffer(uint64_t n, VkBufferUsageFlags, bool, VkBuffer& b, VmaAllocation& a, void** map) {
+bool staging_ram_available() { return false; }
+bool create_buffer(uint64_t n, VkBufferUsageFlags, bool, VkBuffer& b, VmaAllocation& a, void** map,
+                   bool = false, bool = false) {
     if (fail_buffer) return false;
     allocations.push_back(std::make_unique<VmaAllocation_T>());
     a = allocations.back().get(); a->cpu.resize(n); a->gpu.resize(n);
-    b = reinterpret_cast<VkBuffer>(a); *map = a->cpu.data(); return true;
+    b = reinterpret_cast<VkBuffer>(a); *map = unmapped_buffer ? nullptr : a->cpu.data(); return true;
+}
+void destroy_buffer(VkBuffer b, VmaAllocation a) {
+    require(b == reinterpret_cast<VkBuffer>(a) && allocations.back().get() == a, "cleanup owns the unmapped buffer");
+    allocations.pop_back();
 }
 VkResult vmaFlushAllocation(VmaAllocator, VmaAllocation a, uint64_t offset, uint64_t size) {
     require(a && offset <= a->cpu.size() && size <= a->cpu.size() - offset, "allocation-relative flush bounds");
@@ -99,6 +105,10 @@ int run(int argc, char** argv) {
         cpu(1u << 20,0x5b); cpu(31,0xa7); require(arenas.size() == 2, "multiple arenas independently published");
     } else if (test == "failure") {
         fail_buffer = true; auto s = staging(64); require(!s.buffer && !s.data && !s.allocation && flushes == 0, "failed slice unpublished");
+    } else if (test == "unmapped") {
+        unmapped_buffer = true;
+        auto s = staging(64);
+        require(!s.buffer && !s.data && !s.allocation && allocations.empty(), "unmapped staging buffer released");
     } else if (test == "empty-range") {
         flush_mapped_range(nullptr, 0, 0); require(flushes == 0, "empty range no VMA call");
     } else require(false, "known case");
