@@ -558,10 +558,15 @@ def test_window_starts_at_play(tmp_path):
     assert rc == 0
     data = json.loads((out / "bench.json").read_text())
     assert data["title"] == "skip" and data["warmup_origin"] == "play" and data["status"] == "ok"
-    assert 0.8 < data["play_at_s"] < 2.0
-    # the window starts where play began, counted from the first present
-    assert data["window_start_s"] == pytest.approx(data["play_at_s"] - data["launch_offset_s"], abs=0.01)
-    assert 100 < data["frames"] < 260   # (3.5 s of run minus about 1 s before play, at about 100 fps)
+    # Compare against the recorded clock rather than assuming a process launch time or sleep frequency.
+    start = data["window_start_s"]
+    assert start == pytest.approx(data["play_at_s"] - data["launch_offset_s"], abs=0.01)
+    assert start >= 1.0
+    rows = rb.parse_hookshot_trace(out / "present_trace.csv")
+    assert 0 < data["frames"] < len(rows)
+    expected = sum(t >= start for t, _ in rows)
+    # The JSON's start is rounded to the nearest millisecond.
+    assert abs(data["frames"] - expected) <= 1
 
 
 def test_a_run_that_never_reaches_play_is_failed_not_measured(tmp_path):
