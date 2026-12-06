@@ -48,6 +48,7 @@
 #include "wb_pool_eager.h"
 #include "wb_guess.h"   // (issue 50: a CPU write makes a lazy pool eager, RX_VK_WB_POOL_EAGER)
 #include "wb_defer.h"        // (WBL1: the write-back put off to the frame's end, RX_VK_WB_LAZY; ProjectReLink, pixl27)
+#include "wb_shadow_budget.h"
 #include "gone_ring.h"        // (TICK-052: the recording threads' pool table)
 #include "shaders/msync_scatter_comp_spv.h"   // (TICK-021: the mirror syncs' scatter copy)
 #ifdef __linux__
@@ -122,6 +123,7 @@ struct Pool {
     VkBuffer shadow = VK_NULL_HANDLE;
     VmaAllocation shadow_alloc = nullptr;
     VkDeviceAddress shadow_address = 0;
+    uint64_t shadow_recent_bytes = 0, shadow_retry_value = 0;
     std::vector<uint64_t> shadow_known;   // (a bit a page)
     // (WBL1, ProjectReLink's RX_VK_WB_LAZY by pixl27: "the write-back put off to the frame's end", below) the pages whose GPU writes are
     // in the mirror alone until the frame's flush, and the pages of such runs the CPU was seen to write as well (not put off again);
@@ -9162,6 +9164,7 @@ void shadow_free(Pool& p) {   // (pools_mu held: destroyed once the submissions 
     dead_shadows.push_back({p.shadow, p.shadow_alloc, std::max(rec_value_of(), p.last_value)});
     shadow_bytes -= p.hi - p.lo;
     p.shadow = VK_NULL_HANDLE, p.shadow_alloc = nullptr, p.shadow_address = 0;
+    p.shadow_recent_bytes = 0;
     p.shadow_known.clear();
 }
 void shadows_reap() {
@@ -9170,7 +9173,7 @@ void shadows_reap() {
         dead_shadows.pop_front();
     }
 }
-bool shadow_room(uint64_t n) {   // (the shadows' budget, and VRAM 85% full at most: the textures and the mirrors come first)
+uint64_t shadow_limit() {
     static const uint64_t cap = [] {
         if (const char* e = getenv("RX_VK_WB_SHADOW_MB")) return (uint64_t)atoll(e) << 20;
         uint64_t used = 0, allowed = 0;
@@ -9178,16 +9181,35 @@ bool shadow_room(uint64_t n) {   // (the shadows' budget, and VRAM 85% full at m
         // (an integrated GPU's VRAM is the system's RAM: 512 MB at most there)
         return dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? std::min<uint64_t>(eighth, (uint64_t)512 << 20) : eighth;
     }();
-    if (shadow_bytes + n > cap) return false;
-    uint64_t used = 0, allowed = 0;
-    return !(vram_usage(&used, &allowed) && allowed && used + n > allowed / 100 * 85);
+    return cap;
+}
+bool compact_shadows() {
+    static const bool enabled = [] {
+        uint64_t local = 0;
+        for (uint32_t h = 0; h < dev.memory.memoryHeapCount; ++h)
+            if (dev.memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                local += dev.memory.memoryHeaps[h].size;
+        return dev.props.vendorID == 0x10de && dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+               local && local <= 6656 * wb_shadow_budget::kMiB;
+    }();
+    return enabled;
 }
 bool shadow_make(Pool& p) {
+    const bool compact = compact_shadows();
+    const uint64_t value = rec_value_of();
     const uint64_t n = p.hi - p.lo;
-    if (!p.mirror || !shadow_room(n)) return false;
+    const uint64_t cap = shadow_limit();
+    if (!p.mirror || !wb_shadow_budget::within(shadow_bytes, n, cap) ||
+        (compact && value < p.shadow_retry_value)) return false;
+    uint64_t used = 0, allowed = 0, block_free = 0;
+    vram_usage(&used, &allowed, &block_free);
+    const auto admission = wb_shadow_budget::admit(used, allowed, block_free, shadow_bytes, n, cap, compact);
+    if (compact) p.shadow_retry_value = value + 96;   // (avoid retrying a refused allocation on each write-back)
+    if (admission == wb_shadow_budget::Admission::Deny) return false;
+    const bool existing = admission == wb_shadow_budget::Admission::ExistingBlock;
     MemKindScope mem_kind_(MemKind::WbShadow);   // (TICK-038: RX_VK_RES_LOG)
     if (!create_device_buffer(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, p.shadow, p.shadow_alloc))
+                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, p.shadow, p.shadow_alloc, false, existing))
         return false;
     VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     da.buffer = p.shadow;
@@ -9196,23 +9218,48 @@ bool shadow_make(Pool& p) {
     shadow_bytes += n;
     static int logged;
     if (logged++ < 16)
-        logf("vk: write-back diff: a shadow for pool %#llx (%llu MB; %llu MB of shadows)", (unsigned long long)p.lo,
-             (unsigned long long)(n >> 20), (unsigned long long)(shadow_bytes >> 20));
+        logf("vk: write-back diff: a shadow for pool %#llx (%llu MB; %llu MB of shadows)%s", (unsigned long long)p.lo,
+             (unsigned long long)(n >> 20), (unsigned long long)(shadow_bytes >> 20), existing ? ", in a committed block" : "");
     return true;
 }
-// (pools_mu held) every shadow given back while VRAM is 95% full (every 120 write-back submissions): made again when there is room
+// (pools_mu held) Trim write-back shadows every 120 submissions. Under moderate pressure on a small NVIDIA GPU, keep
+// the active ones that cover the most write-back traffic per byte of shadow.
 void shadows_check_room() {
     static int64_t n;
     if (!shadow_bytes || ++n % 120) return;
-    uint64_t used = 0, allowed = 0;
-    if (!vram_usage(&used, &allowed) || !allowed || used <= allowed / 100 * 95) return;
+    uint64_t used = 0, allowed = 0, block_free = 0;
+    if (!vram_usage(&used, &allowed, &block_free) || !allowed || used <= allowed / 100 * 95) {
+        if (compact_shadows())
+            for (auto& [lo, p] : imported) p.shadow_recent_bytes = 0;
+        return;
+    }
     const uint64_t had = shadow_bytes;
-    for (auto& [lo, p] : imported) shadow_free(p);
+    const uint64_t keep = wb_shadow_budget::pressure_limit(used, allowed, block_free, shadow_limit(), compact_shadows());
+    if (!keep) {
+        for (auto& [lo, p] : imported) shadow_free(p);
+    } else {
+        static thread_local std::vector<Pool*> hot;
+        for (auto& [lo, p] : imported) {
+            if (p.shadow && p.shadow_recent_bytes) hot.push_back(&p);
+            else if (p.shadow) shadow_free(p);
+        }
+        std::sort(hot.begin(), hot.end(), [](const Pool* a, const Pool* b) {
+            return double(a->shadow_recent_bytes) / (a->hi - a->lo) > double(b->shadow_recent_bytes) / (b->hi - b->lo);
+        });
+        uint64_t kept = 0;
+        for (Pool* p : hot) {
+            const uint64_t bytes = p->hi - p->lo;
+            if (wb_shadow_budget::within(kept, bytes, keep)) kept += bytes;
+            else shadow_free(*p);
+            p->shadow_recent_bytes = 0;
+        }
+        hot.clear();
+    }
     for (auto& nh : retired_pools) shadow_free(nh.mapped());
     static int logged;
-    if (logged++ < 8)
-        logf("vk: write-back diff: VRAM %llu of %llu MB: the shadows given back (%llu MB)", (unsigned long long)(used >> 20),
-             (unsigned long long)(allowed >> 20), (unsigned long long)(had >> 20));
+    if (had != shadow_bytes && logged++ < 8)
+        logf("vk: write-back diff: VRAM %llu of %llu MB: %llu MB of shadows given back, %llu MB kept", (unsigned long long)(used >> 20),
+             (unsigned long long)(allowed >> 20), (unsigned long long)((had - shadow_bytes) >> 20), (unsigned long long)(shadow_bytes >> 20));
 }
 // (pools_mu held) a range of the pool (offsets) unknown to its shadow again
 void shadow_forget(Pool& p, uint64_t at, uint64_t len) {
@@ -10272,6 +10319,7 @@ void end_submission_impl(VkCommandBuffer cmd, MemSub& sub) {
                     });
                 }
                 st_wbd_runs += (int64_t)runs.size(), st_wbd_bytes += (int64_t)run_bytes;
+                if (compact_shadows()) p->shadow_recent_bytes += run_bytes;
             } else {
                 vkCmdCopyBuffer(cmd, p->mirror, p->buffer, (uint32_t)runs.size(), runs.data());
             }
