@@ -20,11 +20,22 @@ inline constexpr uint64_t kMinMB = 256, kMaxMB = 768;
 // One that waits longer is a shape that is not coming back: OoT gives each character near the camera a depth map whose side it
 // computes anew every frame (397, 439, 479 ...), each a pool key of its own. At 120 presents those filled the pool to its bound.
 inline constexpr uint64_t kIdlePresents = 8;
+inline constexpr uint64_t kPressureIdlePresents = 2;
 
 /// The default bound in MB for a driver allowance of `allowed` bytes (0: not known, the minimum)
 inline uint64_t default_mb(uint64_t allowed) {
     if (!allowed) return kMinMB;
     return std::clamp<uint64_t>((allowed >> 20) / 12, kMinMB, kMaxMB);
+}
+
+/// A small reuse window when committed blocks are near the limit but their live allocations still fit.
+/// Empty ranges are not interchangeable between pools, so leave a margin and stop entirely on a large overrun.
+inline uint64_t critical_reuse_cap(uint64_t normal_cap, uint64_t used, uint64_t allowed, uint64_t block_free) {
+    if (!allowed || (used > allowed && used - allowed > allowed / 32)) return 0;
+    const uint64_t live = used - std::min(used, block_free);
+    const uint64_t reserve_line = allowed / 100 * 94;
+    if (live >= reserve_line) return 0;
+    return std::min({normal_cap / 4, uint64_t{64} << 20, reserve_line - live});
 }
 
 /// Whether an image put into the pool at present `since` has waited too long at present `now`

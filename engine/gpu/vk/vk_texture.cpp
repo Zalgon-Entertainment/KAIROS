@@ -295,7 +295,8 @@ struct Pooled {
 std::mutex pool_mu;
 std::unordered_map<uint64_t, std::vector<Pooled>> target_pool;   // by pool_key_of
 uint64_t pool_bytes, pool_n, st_pool_reused, st_pool_made, st_pool_destroyed;
-uint8_t pool_pressure = 0;   // (VRAM near what the driver allows: texture_frame's budget) 0 normal, 1 short (>90%: half the pool), 2 critical (>97%: all given back)
+uint8_t pool_pressure = 0;   // 0 normal, 1 short (>90%: half the pool), 2 critical (>97%: temporary reuse only if memory permits)
+uint64_t critical_pool_cap = 0;
 // (Hookshot 2972 by NotRexed, Longshot 91a1ae8b; issue 55 and 62) the commit the textures leave free for the rest of the system:
 // texture_frame's commit rule. RX_VK_COMMIT_RESERVE_MB (default 2560, 0: off). Windows: RAM plus the page file. Linux
 // (Longshot f1b17d59): MemAvailable plus SwapFree, the same value in the same field (host/posix/win32_posix.c
@@ -404,15 +405,15 @@ void pool_put(Dead& d) {
     target_pool[d.pool_key].push_back(Pooled{d.image, d.allocation, std::move(d.view_map), d.bytes, frame_no});
     pool_bytes += d.bytes, pool_n++;
 }
-/// (texture_frame, each present) the pool over its bound, or half of it while VRAM is short and all of it while critical, and what waits in it unused for 120
-/// presents: destroyed, at most 16 a present (64 while VRAM is short). Returns how many
+/// (texture_frame, each present) release idle images and those above the current pool limit.
 size_t pool_trim() {
     // (longshot #1255) RX_VK_POOL_IDLE=<presents>, 8 (120 before): target_pool.h
-    static const uint64_t idle =
+    static const uint64_t normal_idle =
         getenv("RX_VK_POOL_IDLE") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_POOL_IDLE"))) : target_pool::kIdlePresents;
+    const uint64_t idle = pool_pressure >= 2 ? std::min(normal_idle, target_pool::kPressureIdlePresents) : normal_idle;
     std::lock_guard lk(pool_mu);
     const uint64_t full_cap = pool_cap();
-    const uint64_t cap = pool_pressure >= 2 ? 0 : pool_pressure == 1 ? full_cap / 2 : full_cap;
+    const uint64_t cap = pool_pressure >= 2 ? critical_pool_cap : pool_pressure == 1 ? full_cap / 2 : full_cap;
     const size_t most = pool_pressure ? 64 : 16;
     size_t n = 0;
     for (auto it = target_pool.begin(); it != target_pool.end() && n < most;) {
@@ -6634,9 +6635,13 @@ void texture_frame(uint64_t completed) {
     // out. RX_VK_BUDGET_BY_BLOCKS=1: as before)
     static const bool by_blocks = getenv("RX_VK_BUDGET_BY_BLOCKS") != nullptr;
     const uint64_t pressure = by_blocks ? used : used - std::min(used, block_free);
-    // (the target pool meanwhile: half given back above 90%, all above 97% of the driver's own count. All of it at 90% on a
-    // 6 GB card flushed a 96 MB pool in Castle Town's market: ~98k vkCreateImage / vkDestroyImage in a session, Longshot #637)
+    // Keep a brief reuse window only on discrete GPUs with room in already committed blocks. Emptying the whole
+    // pool because of those blocks can repeatedly recreate targets of the exact same shape.
     pool_pressure = !known ? 0 : used > allowed / 100 * 97 ? 2 : pressure > allowed / 10 * 9 ? 1 : 0;
+    static const bool pressure_reuse = !getenv("RX_VK_RT_PRESSURE_REUSE") || atoi(getenv("RX_VK_RT_PRESSURE_REUSE")) != 0;
+    critical_pool_cap = pool_pressure >= 2 && pressure_reuse && !by_blocks &&
+                        dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+        ? target_pool::critical_reuse_cap(pool_cap(), used, allowed, block_free) : 0;
     if (known && pressure > allowed / 10 * 9) {
         const uint64_t over = pressure - allowed / 10 * 9;
         budget = std::min(budget, total_bytes > over ? total_bytes - over : 0);
@@ -6657,6 +6662,7 @@ void texture_frame(uint64_t completed) {
     static int64_t refusals_seen = 0;
     const int64_t refusals = st_driver_out_of_memory.load(std::memory_order_relaxed);
     if (refusals != refusals_seen && known && !by_blocks) {
+        critical_pool_cap = 0;
         const uint64_t over = std::max<uint64_t>(used > count_line ? used - count_line : 0, 256ull << 20);
         budget = std::min(budget, total_bytes > over ? total_bytes - over : 0);
         static int told;
@@ -6816,6 +6822,7 @@ void texture_frame(uint64_t completed) {
     const int failures = vram_alloc_failures.load(std::memory_order_relaxed);
     if (failures != failures_seen) {
         failures_seen = failures;
+        critical_pool_cap = 0;
         budget = std::min(budget, total_bytes / 8 * 7);
         static int logged;
         if (logged++ < 20) logf("vk: VRAM refused an image (%d so far): textures %llu MB, budget now %llu MB", failures,
@@ -6839,7 +6846,8 @@ void texture_frame(uint64_t completed) {
             logf("vk: render target images: %llu reused from the pool, %llu made new, %llu destroyed from it; it holds %llu "
                  "(%llu MB)%s", (unsigned long long)st_pool_reused, (unsigned long long)st_pool_made,
                  (unsigned long long)st_pool_destroyed, (unsigned long long)pool_n, (unsigned long long)(pool_bytes >> 20),
-                 pool_cap() ? (pool_pressure >= 2 ? ", VRAM critical: given back" : pool_pressure == 1 ? ", VRAM short: halved" : "") : " (RX_VK_TARGET_POOL_MB=0)");
+                 pool_cap() ? (pool_pressure >= 2 ? (critical_pool_cap ? ", VRAM critical: brief reuse" : ", VRAM critical: given back")
+                                                : pool_pressure == 1 ? ", VRAM short: halved" : "") : " (RX_VK_TARGET_POOL_MB=0)");
         }
         if (compute_only_on())
             logf("vk: compute-only images (RX_VK_COMPUTE_ONLY_IMAGES): %d made without the attachment usage, %d made again with it",

@@ -323,14 +323,6 @@ bool init() {
         return false;
     }
     load_fonts();
-#ifdef HOOKSHOT_LOGO
-    logo_ = IM_NEW(ImTextureData)();
-    logo_->Create(ImTextureFormat_RGBA32, (int)hookshot_logo_w, (int)hookshot_logo_h);
-    memcpy(logo_->GetPixels(), hookshot_logo_rgba, (size_t)hookshot_logo_w * hookshot_logo_h * 4);
-    logo_->UseColors = true;
-    ImGui::RegisterUserTexture(logo_);
-    logo_aspect = (float)hookshot_logo_w / hookshot_logo_h;
-#endif
     logf("vk: ui: Dear ImGui %s on the window's images (format %d%s)", IMGUI_VERSION, (int)pipeline_format,
          srgb_target ? ", sRGB: colours made linear" : "");
     return true;
@@ -387,8 +379,27 @@ void prebake(const float* px, int n) {
     }
 }
 ImTextureData* logo(float* aspect) {
+#ifdef HOOKSHOT_LOGO
+    if (!logo_) {
+        logo_ = IM_NEW(ImTextureData)();
+        logo_->Create(ImTextureFormat_RGBA32, (int)hookshot_logo_w, (int)hookshot_logo_h);
+        memcpy(logo_->GetPixels(), hookshot_logo_rgba, (size_t)hookshot_logo_w * hookshot_logo_h * 4);
+        logo_->UseColors = true;
+        ImGui::RegisterUserTexture(logo_);
+        logo_aspect = (float)hookshot_logo_w / hookshot_logo_h;
+    }
+#endif
     *aspect = logo_aspect;
     return logo_;
+}
+
+void release_logo() {
+    if (!logo_) return;
+    logo_->SetStatus(ImTextureStatus_WantDestroy);
+    update_texture(VK_NULL_HANDLE, logo_);  // Queues GPU destruction after past presents.
+    ImGui::UnregisterUserTexture(logo_);
+    IM_DELETE(logo_);
+    logo_ = nullptr;
 }
 
 void idle() {

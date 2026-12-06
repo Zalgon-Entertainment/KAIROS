@@ -103,7 +103,8 @@ class TargetImagePoolTests(unittest.TestCase):
 
     def test_the_trim_is_bounded_a_present_and_gives_back_idle_and_excess_images(self):
         trim = block(self.tex, "size_t pool_trim()")
-        self.assertIn("pool_pressure >= 2 ? 0 : pool_pressure == 1 ? full_cap / 2 : full_cap", trim)
+        self.assertIn("pool_pressure >= 2 ? critical_pool_cap : pool_pressure == 1 ? full_cap / 2 : full_cap", trim)
+        self.assertIn("target_pool::kPressureIdlePresents", trim)
         self.assertIn("pool_pressure ? 64 : 16", trim)
         self.assertIn("!target_pool::idle_out(frame_no, v[i].since, idle)", trim)   # (RX_VK_POOL_IDLE, 8 presents: target_pool.h)
         self.assertIn("pool_bytes <= cap", trim)
