@@ -4305,27 +4305,32 @@ void words_append(const VkWriteDescriptorSet& w, std::vector<uint64_t>& out) {
 }
 /// Whether the words in [o, end) are write_words' of w (1), or not (0: they are after the call). -1: w is not the write they were made for
 /// (its words do not fill them exactly), and nothing was touched
-int words_same_store(const VkWriteDescriptorSet& w, uint64_t* o, const uint64_t* end) {
+int words_same_store(const VkWriteDescriptorSet& w, uint64_t* out, const uint64_t* end) {
     const size_t per = w.pBufferInfo ? 3 : w.pImageInfo ? 2 : w.pTexelBufferView ? 1 : 0;
-    if ((size_t)(end - o) != 1 + (size_t)w.descriptorCount * per) return -1;
-    bool same = true;
-    auto put = [&](uint64_t v) {
-        same &= *o == v;
-        *o++ = v;
+    if ((size_t)(end - out) != 1 + (size_t)w.descriptorCount * per) return -1;
+    uint64_t different = 0;
+    auto put = [&](uint64_t value) {
+        different |= *out ^ value;
+        *out++ = value;
     };
     put((uint64_t)w.descriptorType << 32 | w.dstBinding);
-    for (uint32_t k = 0; k < w.descriptorCount; k++) {
-        if (w.pBufferInfo) {
-            const VkDescriptorBufferInfo& b = w.pBufferInfo[k];
-            put((uint64_t)b.buffer), put(b.offset), put(b.range);
-        } else if (w.pImageInfo) {
-            const VkDescriptorImageInfo& i = w.pImageInfo[k];
-            put((uint64_t)i.sampler), put((uint64_t)i.imageView);
-        } else if (w.pTexelBufferView) {
-            put((uint64_t)w.pTexelBufferView[k]);
+    if (const auto* buffers = w.pBufferInfo) {
+        for (uint32_t k = 0; k < w.descriptorCount; ++k) {
+            const auto& b = buffers[k];
+            put((uint64_t)b.buffer);
+            put(b.offset);
+            put(b.range);
         }
+    } else if (const auto* images = w.pImageInfo) {
+        for (uint32_t k = 0; k < w.descriptorCount; ++k) {
+            const auto& image = images[k];
+            put((uint64_t)image.sampler);
+            put((uint64_t)image.imageView);
+        }
+    } else if (const auto* texels = w.pTexelBufferView) {
+        for (uint32_t k = 0; k < w.descriptorCount; ++k) put((uint64_t)texels[k]);
     }
-    return same ? 1 : 0;
+    return different == 0 ? 1 : 0;
 }
 
 bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {

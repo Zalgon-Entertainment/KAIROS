@@ -81,6 +81,11 @@ int main() {{
     w[0].descriptorCount = 1;                        // (a write that is not the one the words were made for: refused, nothing touched)
     const std::vector<uint64_t> before = words;
     CHECK(same(0) == -1 && words == before);
+    w[0].descriptorCount = 2;
+    w[0].descriptorType = 7;                        // (the write's identity changed, same payload length)
+    CHECK(same(0) == 0 && same(0) == 1);
+    w[0].dstBinding = 3;
+    CHECK(same(0) == 0 && same(0) == 1);
     std::printf("PASS: pushed descriptors are compared and kept in one vector\\n");
 }}
 '''
