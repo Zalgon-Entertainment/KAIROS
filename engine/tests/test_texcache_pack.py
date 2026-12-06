@@ -24,7 +24,7 @@ def check_source():
         (tex, "bcdisk::start(bcd_encoder(), game_dir_path())"),
         (tex, "static const uint64_t v = [] {"),             # (bcd_encoder: the SPIR-V folded once)
         (tex, "bcdisk::wants(disk_key, (uint32_t)entry_bytes)"),
-        (tex, "if (to_disk && !entry.buf) bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);"),
+        (tex, "if (to_disk) bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);"),
         (tex, "if (it->last_value > completed || (it->pin && it->pin->load() > 0)) { ++it; continue; }"),
         (disk, "s.write_pending.load(std::memory_order_relaxed) + size > (int64_t)s.write_cap"),
         (disk, "THREAD_MODE_BACKGROUND_BEGIN"),

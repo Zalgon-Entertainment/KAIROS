@@ -1156,7 +1156,8 @@ uint32_t bc_mode(VkFormat f) {
 
 /// Encodes scratch layers [0, n) (a w x h region at its corner) and copies the blocks into dst's level and layers
 void bc_encode_into(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint32_t n, Texture& dst, uint32_t level,
-                    uint32_t layer, int dx, int dy, VkImageView from = VK_NULL_HANDLE) {
+                    uint32_t layer, int dx, int dy, VkImageView from = VK_NULL_HANDLE,
+                    VkBuffer cache = VK_NULL_HANDLE) {
     full_barrier(cmd);
     const uint32_t mode = bc_mode(dst.format);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, mode == 3 ? bc_pipe : bc17_pipe);
@@ -1175,6 +1176,10 @@ void bc_encode_into(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint32_t n, Tex
     full_barrier(cmd);
     const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, n}, {dx, dy, 0}, {w, h, 1}};
     vkCmdCopyBufferToImage(cmd, bc_out, dst.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    if (cache) {
+        const VkBufferCopy copy{0, 0, (uint64_t)pc.blocks_x * pc.blocks_y * n * (mode == 1 ? 8 : 16)};
+        vkCmdCopyBuffer(cmd, bc_out, cache, 1, &copy);
+    }
     full_barrier(cmd);   // (the scratch and the buffer are the next part's)
 }
 
@@ -1474,6 +1479,18 @@ uint64_t bcc_size(const Texture& tex, const std::vector<AstcPiece>& pieces) {
     for (const AstcPiece& p : pieces) n += (uint64_t)((p.iw + 3) / 4) * ((p.ih + 3) / 4) * bb;
     return n;
 }
+std::vector<VkBufferImageCopy> bcc_regions(const Texture& tex, const std::vector<AstcPiece>& pieces) {
+    std::vector<VkBufferImageCopy> regions;
+    regions.reserve(pieces.size());
+    const uint64_t bb = bc_mode(tex.format) == 1 ? 8 : 16;
+    uint64_t at = 0;
+    for (const AstcPiece& piece : pieces) {
+        regions.push_back({at, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, piece.level, piece.layer, 1},
+                           {0, 0, 0}, {piece.iw, piece.ih, 1}});
+        at += (uint64_t)((piece.iw + 3) / 4) * ((piece.ih + 3) / 4) * bb;
+    }
+    return regions;
+}
 /// Entries past the cap go, least recently used first (bcc_mu held)
 void bcc_trim_locked() {
     while (bcc_bytes > bcc_cap() && !bcc.empty()) {
@@ -1757,6 +1774,45 @@ void bcc_free_done(uint64_t completed) {
     }
 }
 
+/// One allocation can back both RAM lookups and a pending disk write. Reserve the disk backlog before recording.
+BcCacheEntry bcc_begin_write(uint64_t cache_key, uint64_t disk_key, uint64_t entry_bytes) {
+    if (!entry_bytes) return {};
+    const bool to_disk = disk_key && entry_bytes <= UINT32_MAX && bcdisk::wants(disk_key, (uint32_t)entry_bytes);
+    if (!cache_key && !to_disk) return {};
+    BcCacheEntry entry;
+    entry.bytes = entry_bytes;
+    MemKindScope mem_kind_(MemKind::BcCache);
+    if (create_buffer_cached(entry.bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                             entry.buf, entry.alloc, to_disk ? &entry.mapped : nullptr)) {
+        if (to_disk) entry.pin = std::make_shared<std::atomic<int>>(1);
+        return entry;
+    }
+    if (to_disk) bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);
+    return {};
+}
+
+void bcc_end_write(uint64_t cache_key, uint64_t disk_key, BcCacheEntry& entry) {
+    if (!entry.buf) return;
+    entry.last_value = entry.made_value = rec_value;
+    const bool to_disk = entry.pin != nullptr;
+    bool kept = false;
+    {
+        std::lock_guard lk(bcc_mu);
+        entry.tick = ++bcc_tick, entry.used_ns = bcc_now_ns();
+        if (cache_key && bcc.emplace(cache_key, entry).second) {
+            kept = true;
+            bcc_bytes += entry.bytes;
+            st_bcc_stores.fetch_add(1, std::memory_order_relaxed);
+            bcc_trim_locked();
+        }
+        if (!kept && !to_disk) bcc_dead.push_back(entry);
+    }
+    if (to_disk) {
+        std::lock_guard lk(bcd_mu);
+        bcd_pending.push_back({disk_key, entry, kept});
+    }
+}
+
 /// ASTC decoded on the GPU (Eden's decoder): the layers dirty overlaps (all of them without dirty), each layer's
 /// levels from the first one the image keeps (a texture that leaves out its top levels stages only the tail of
 /// every layer's chain: Eden's AssembleInto does the same)
@@ -1874,13 +1930,7 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
             VkCommandBuffer cmd = upload_cmd();
             GprofSpan gp_hit(cmd, "astc from the BC cache (copies)");
             gp_hit.bytes = hit.bytes;
-            const uint64_t bb = bc_mode(tex.format) == 1 ? 8 : 16;
-            std::vector<VkBufferImageCopy> regions;
-            uint64_t at = 0;
-            for (const AstcPiece& pc : pieces) {
-                regions.push_back(VkBufferImageCopy{at, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, pc.level, pc.layer, 1}, {0, 0, 0}, {pc.iw, pc.ih, 1}});
-                at += (uint64_t)((pc.iw + 3) / 4) * ((pc.ih + 3) / 4) * bb;
-            }
+            const auto regions = bcc_regions(tex, pieces);
             full_barrier(cmd);
             vkCmdCopyBufferToImage(cmd, hit.buf, tex.image, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)regions.size(), regions.data());
             full_barrier(cmd);
@@ -1938,48 +1988,20 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
     const uint64_t align = std::max<uint64_t>(dev.props.limits.minStorageBufferOffsetAlignment, 4);
     if (tex.bc) {   // (decoded into the scratch a run of consecutive layers at a time, re-encoded, copied in)
         if (!bc_scratch_layout(cmd, tex.bc_resized)) return false;
+        BcCacheEntry entry;
+        if ((cache_key || disk_key) && !alpha && !pieces.empty())
+            entry = bcc_begin_write(cache_key, disk_key, bcc_size(tex, pieces));
         if (astc_batch_on() && !tex.bc_resized && bc_mode(tex.format) != 3 && bc_layers() == kBcLayers && bc_layer_views[kBcLayers - 1]) {
             if (pieces.empty()) pieces = astc_pieces(tex, layers, tail, tail0, align);
-            BcCacheEntry entry;   // (TICK-051: a whole one with no alpha found for a BC1 image: its blocks kept)
-            // (TEXCACHE: and written to disk when it is not there, the writer's backlog bounded: bcdisk::wants reserves room)
-            const uint64_t entry_bytes = bcc_size(tex, pieces);
-            const bool to_disk = disk_key && !alpha && bcdisk::wants(disk_key, (uint32_t)entry_bytes);
-            if ((cache_key || to_disk) && !alpha) {
-                entry.bytes = entry_bytes;
-                MemKindScope mem_kind_(MemKind::BcCache);
-                if (!create_buffer_cached(entry.bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, entry.buf,
-                                          entry.alloc, to_disk ? &entry.mapped : nullptr))
-                    entry = BcCacheEntry{};
-            }
-            if (to_disk && !entry.buf) bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);
             astc_bc_batched(cmd, tex, pieces, staged, s, entry.buf ? &entry : nullptr);
-            if (entry.buf) {
-                entry.last_value = entry.made_value = rec_value;
-                if (to_disk) entry.pin = std::make_shared<std::atomic<int>>(1);
-                bool kept = false;
-                {
-                    std::lock_guard lk(bcc_mu);
-                    entry.tick = ++bcc_tick, entry.used_ns = bcc_now_ns();
-                    if (cache_key) {
-                        auto [it, fresh] = bcc.emplace(cache_key, entry);
-                        if (fresh) {
-                            kept = true;
-                            bcc_bytes += entry.bytes;
-                            st_bcc_stores.fetch_add(1, std::memory_order_relaxed);
-                            bcc_trim_locked();
-                        }
-                    }
-                    if (!kept && !to_disk) bcc_dead.push_back(entry);   // (another thread's of the same bytes meanwhile: one kept)
-                }
-                if (to_disk) {
-                    std::lock_guard lk(bcd_mu);
-                    bcd_pending.push_back({disk_key, entry, kept});
-                }
-            }
+            bcc_end_write(cache_key, disk_key, entry);
             st_astc++;
             astc_trace_note(tex);
             return true;
         }
+        // A single piece can go straight from the encoder to the cache. With multiple pieces one
+        // image gather avoids an extra buffer copy and DMA setup for each piece.
+        const VkBuffer direct_cache = pieces.size() == 1 ? entry.buf : VK_NULL_HANDLE;
         for (uint32_t level = 0; level < tex.levels; level++) {
             const LevelGeo g = level_geo(tex, level);
             const uint64_t off = g.offset - tail0;
@@ -2023,42 +2045,18 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
                 if (tex.bc_resized)
                     bc_encode_resized(cmd, g.w, g.h, iw, ih, n, tex, level, layers[k0]);
                 else
-                    bc_encode_into(cmd, iw, ih, n, tex, level, layers[k0], 0, 0, small ? bc_small_view : VK_NULL_HANDLE);
+                    bc_encode_into(cmd, iw, ih, n, tex, level, layers[k0], 0, 0,
+                                   small ? bc_small_view : VK_NULL_HANDLE, direct_cache);
                 k0 = k1;
             }
         }
-        // (TEXCACHE) one layer a run (cards under 8 GB: bc_layers() 1, so not the batched path above, the PC 3050 and the
-        // integrated GPUs): the blocks are copied back out of the image for the disk writer, the regions a hit copies in
-        if (disk_key && !alpha && !pieces.empty()) {
-            const uint64_t entry_bytes = bcc_size(tex, pieces);
-            if (bcdisk::wants(disk_key, (uint32_t)entry_bytes)) {
-                BcCacheEntry entry;
-                entry.bytes = entry_bytes;
-                bool ok;
-                {
-                    MemKindScope mem_kind_(MemKind::BcCache);
-                    ok = create_buffer_cached(entry.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, entry.buf, entry.alloc, &entry.mapped);
-                }
-                if (!ok) {
-                    bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);
-                } else {
-                    const uint64_t bb = bc_mode(tex.format) == 1 ? 8 : 16;
-                    std::vector<VkBufferImageCopy> regions;
-                    uint64_t at = 0;
-                    for (const AstcPiece& pc : pieces) {
-                        regions.push_back(VkBufferImageCopy{at, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, pc.level, pc.layer, 1}, {0, 0, 0}, {pc.iw, pc.ih, 1}});
-                        at += (uint64_t)((pc.iw + 3) / 4) * ((pc.ih + 3) / 4) * bb;
-                    }
-                    full_barrier(cmd);
-                    vkCmdCopyImageToBuffer(cmd, tex.image, VK_IMAGE_LAYOUT_GENERAL, entry.buf, (uint32_t)regions.size(), regions.data());
-                    full_barrier(cmd);
-                    entry.last_value = entry.made_value = rec_value;
-                    entry.pin = std::make_shared<std::atomic<int>>(1);
-                    std::lock_guard lk(bcd_mu);
-                    bcd_pending.push_back({disk_key, entry, false});
-                }
-            }
+        if (entry.buf && !direct_cache) {
+            const auto regions = bcc_regions(tex, pieces);
+            full_barrier(cmd);
+            vkCmdCopyImageToBuffer(cmd, tex.image, VK_IMAGE_LAYOUT_GENERAL, entry.buf, (uint32_t)regions.size(), regions.data());
+            full_barrier(cmd);
         }
+        bcc_end_write(cache_key, disk_key, entry);
         st_astc++;
         astc_trace_note(tex);
         return true;

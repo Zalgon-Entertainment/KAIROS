@@ -104,11 +104,31 @@ class AstcBatchTests(unittest.TestCase):
             self.assertIn(need, key, "the cache key leaves out " + need)
         self.assertLess(u.index("if (hit.buf) {"), u.index("const Staging s = staging("), "a hit still stages and decodes")
         self.assertIn("it->second.bytes == bcc_size(tex, pieces)", u)
-        self.assertIn("if ((cache_key || to_disk) && !alpha) {", u, "a BC1 upload that found alpha (made again as BC7) is stored")
+        self.assertIn("if ((cache_key || disk_key) && !alpha && !pieces.empty())", u,
+                      "only completed uploads without a BC1 alpha mismatch may enter the cache")
+        self.assertIn("bcc_begin_write(cache_key, disk_key, bcc_size(tex, pieces));", u)
+        self.assertEqual(u.count("bcc_end_write(cache_key, disk_key, entry);"), 2,
+                         "both scratch paths must publish entries through the same completion rule")
         self.assertIn("vkCmdCopyBuffer(cmd, bc_out, store->buf, 1, &bcp);", self.batch)
         free = block(self.tex, "void bcc_free_done(uint64_t completed) {")
         self.assertIn("if (it->last_value > completed || (it->pin && it->pin->load() > 0)) { ++it; continue; }", free)
         self.assertIn("bcc_free_done(completed);", block(self.tex, "void texture_frame(uint64_t completed) {"))
+
+    def test_one_layer_cache_copies_the_encoded_blocks(self):
+        encode = block(self.tex, "void bc_encode_into(")
+        image = encode.index("vkCmdCopyBufferToImage(")
+        copy = encode.index("vkCmdCopyBuffer(cmd, bc_out, cache")
+        self.assertTrue(image < copy < encode.rindex("full_barrier(cmd);"))
+        self.assertIn("(uint64_t)pc.blocks_x * pc.blocks_y * n * (mode == 1 ? 8 : 16)", encode)
+        self.assertIn("const VkBufferCopy copy{0, 0,", encode)
+        one_layer = self.upload[self.upload.index("const VkBuffer direct_cache"):]
+        self.assertIn("pieces.size() == 1 ? entry.buf", one_layer)
+        self.assertIn("VK_NULL_HANDLE, direct_cache);", one_layer)
+        self.assertIn("if (entry.buf && !direct_cache)", one_layer)
+        self.assertLess(one_layer.index("vkCmdCopyImageToBuffer"), one_layer.index("bcc_end_write("))
+        publish = block(self.tex, "void bcc_end_write(")
+        self.assertIn("entry.last_value = entry.made_value = rec_value;", publish)
+        self.assertIn("bcd_pending.push_back({disk_key, entry, kept});", publish)
 
     def test_views_made_and_given_back(self):
         self.assertIn("vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, j, 1};", block(self.tex, "bool bc_scratch_make() {"))
