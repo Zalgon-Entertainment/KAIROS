@@ -7,10 +7,10 @@
 #include <chrono>
 #include <exception>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <mutex>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 
 #include "vk_jobs.h"
@@ -30,9 +30,18 @@ struct Entry {
     bool urgent = false;             // (pushed to the front: a compute pipeline a dispatch cannot do without)
 };
 std::deque<Entry> queue;
-// Count only jobs still queued. A replay draw can keep asking for a pipeline while its job is
-// already running, and scanning every unrelated queued job holds the worker mutex.
-std::unordered_map<const std::atomic<bool>*, size_t> queued_flags;
+// Counts let a missing flag bypass the scan without an allocation per queued job.
+// A collision only causes the usual exact search. Both the queue and these counts are guarded by mu.
+constexpr size_t flag_index_threshold = 32;
+constexpr unsigned flag_index_bits = 13;
+uint32_t queued_flags[1u << flag_index_bits]{};
+bool flag_index_active = false;
+
+uint32_t& queued_flag_count(const std::atomic<bool>* flag) {
+    const uint64_t address = reinterpret_cast<uintptr_t>(flag);
+    // Use the high bits of the product so aligned flag addresses still spread across the table.
+    return queued_flags[(address * 0x9E3779B97F4A7C15ull) >> (64 - flag_index_bits)];
+}
 std::atomic<int> pending{0};
 // (hookshot) the storm hold's quiet clock, in presents: the last present the draw path noted (jobs_frame_note) and the
 // last present a job was pushed in. The churn of a cold area's arrival is the pushes themselves — its fade rewriting
@@ -83,9 +92,7 @@ unsigned storm_workers_wanted() {
 }
 
 void forget_queued_flag(const std::atomic<bool>* flag) {   // (mu held)
-    if (!flag) return;
-    const auto it = queued_flags.find(flag);
-    if (--it->second == 0) queued_flags.erase(it);
+    if (flag_index_active && flag) --queued_flag_count(flag);
 }
 
 void worker(bool extra) {
@@ -127,13 +134,15 @@ void jobs_push(std::function<void()> fn, bool urgent, const std::atomic<bool>* f
         std::lock_guard lk(mu);
         if (!started) start();
         const uint64_t now = frame_noted.load(std::memory_order_relaxed);
-        if (flag) ++queued_flags[flag];
-        try {
-            if (urgent) queue.push_front({std::move(fn), flag, now, true});
-            else queue.push_back({std::move(fn), flag, now, false});
-        } catch (...) {
-            forget_queued_flag(flag);
-            throw;
+        if (urgent) queue.push_front({std::move(fn), flag, now, true});
+        else queue.push_back({std::move(fn), flag, now, false});
+        if (flag_index_active) {
+            if (flag) ++queued_flag_count(flag);
+        } else if (queue.size() > flag_index_threshold) {
+            // Build the index only if this process sees a queue large enough to benefit.
+            for (const Entry& entry : queue)
+                if (entry.flag) ++queued_flag_count(entry.flag);
+            flag_index_active = true;
         }
         pending++;
         last_push_frame.store(now, std::memory_order_relaxed);
@@ -191,7 +200,7 @@ bool jobs_wait(const std::atomic<bool>& flag) {
     // storm sampled state not yet settled (cyan/white areas, green bands on slower GPUs, why v0.4.3 had it off), and the hold now
     // withholds those presents until the queue drains. RX_VK_JOB_STEAL=0: the arrival waits as in v0.4.2)
     static const bool steal = !getenv("RX_VK_JOB_STEAL") || atoi(getenv("RX_VK_JOB_STEAL")) != 0;
-    if (steal && !flag.load(std::memory_order_acquire) && queued_flags.contains(&flag))
+    if (steal && !flag.load(std::memory_order_acquire) && (!flag_index_active || queued_flag_count(&flag) != 0))
         for (auto it = queue.begin(); it != queue.end(); ++it)
             if (it->flag == &flag) {
                 std::function<void()> fn = std::move(it->fn);
@@ -232,7 +241,8 @@ void jobs_demand(const std::atomic<bool>& flag) {
     if (now != demand_frame) demand_frame = now, demand_pos = 0;   // (the newest present's draws first)
     size_t urgent = 0;
     while (urgent < queue.size() && queue[urgent].urgent) urgent++;
-    if (queue.size() - urgent > 32 && queue[urgent].flag != &flag && !queued_flags.contains(&flag)) return;
+    if (queue.size() - urgent > flag_index_threshold && queue[urgent].flag != &flag && queued_flag_count(&flag) == 0)
+        return;
     for (size_t i = urgent; i < queue.size(); i++) {
         if (queue[i].flag != &flag) continue;
         if (queue[i].demand == now && queue[i].demand != 0 && i < urgent + demand_pos) return;   // (already moved up this present)

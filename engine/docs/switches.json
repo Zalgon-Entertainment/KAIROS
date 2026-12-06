@@ -23374,7 +23374,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_jobs.cpp",
-     "line": 50
+     "line": 59
     }
    ],
    "default": "on (unless set to 0, false, off or no)",
@@ -23395,7 +23395,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_jobs.cpp",
-     "line": 193
+     "line": 202
     }
    ],
    "default": "on (unless set to 0, false, off or no)",
@@ -32100,7 +32100,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_jobs.cpp",
-     "line": 77
+     "line": 86
     }
    ],
    "default": "0 (unset)",
@@ -34697,7 +34697,7 @@
    "files": [
     {
      "path": "gpu/vk/vk_jobs.cpp",
-     "line": 115
+     "line": 122
     }
    ],
    "default": "0 (unset)",
