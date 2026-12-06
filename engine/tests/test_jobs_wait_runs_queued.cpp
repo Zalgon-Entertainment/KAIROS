@@ -60,6 +60,15 @@ int main() {
     expect(ran_on == std::this_thread::get_id(), "it ran on the waiting thread");
     expect(ran_during, "the wait reports the job as run during it");
     expect(!jobs_wait(ready), "a wait on a job already done reports that nothing ran during it");
+    // Both queued tasks share a flag. Taking the first must leave the second discoverable.
+    std::atomic<bool> shared{false};
+    int calls = 0;
+    for (int i = 0; i < 2; ++i)
+        jobs_push([&] { ++calls; shared.store(true, std::memory_order_release); }, false, &shared);
+    expect(jobs_wait(shared) && calls == 1, "the first of the jobs sharing a flag was found");
+    shared.store(false, std::memory_order_release);
+    expect(jobs_wait(shared) && calls == 2, "the second job remains discoverable after the first was removed");
+
 
     std::atomic<bool> unflagged{false};
     jobs_push([&] { unflagged.store(true, std::memory_order_release); jobs_notify(); });   // (no flag: left in the queue)

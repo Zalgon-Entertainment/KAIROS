@@ -5,6 +5,7 @@
 // Built against stand-ins for the renderer's headers (tests/test_jobs_wait_runs_queued.py).
 #include "vk_jobs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -44,7 +45,7 @@ int main() {
         gate_cv.wait_for(lk, std::chrono::seconds(5), [] { return gate_held; });
         expect(gate_held, "the worker took the holding job");
     }
-    constexpr int N = 8;
+    constexpr int N = 48;
     std::vector<std::atomic<bool>> done(N);
     auto push = [&](int i) {
         jobs_push([&, i] {
@@ -57,6 +58,7 @@ int main() {
     expect(jobs_pending_live(3) == N + 1, "everything just pushed is live (the running holder too)");
     jobs_frame_note(110);   // (ten presents on: nothing asked for since)
     expect(jobs_pending_live(3) == 1, "the queue nothing asked for lately is not live, the running job is");
+    jobs_demand(hold_done);   // The holder is already running and cannot be promoted in the queue.
     jobs_demand(done[5]);   // (the draw order of this present: 5, then 2, then 7)
     jobs_demand(done[2]);
     jobs_demand(done[7]);
@@ -72,7 +74,9 @@ int main() {
     gate_cv.notify_all();
     for (int i = 0; i < N; i++) jobs_wait(done[i]);
     jobs_wait(hold_done);
-    const std::vector<int> want{6, 5, 2, 7, 0, 1, 3, 4};
+    std::vector<int> want{6, 5, 2, 7};
+    for (int i = 0; i < N; ++i)
+        if (std::find(want.begin(), want.end(), i) == want.end()) want.push_back(i);
     std::lock_guard lk(order_mu);
     bool same = order.size() == want.size();
     for (size_t i = 0; same && i < want.size(); i++) same = order[i] == want[i];

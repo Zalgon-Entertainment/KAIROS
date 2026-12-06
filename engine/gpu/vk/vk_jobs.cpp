@@ -10,6 +10,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "vk_jobs.h"
@@ -29,6 +30,9 @@ struct Entry {
     bool urgent = false;             // (pushed to the front: a compute pipeline a dispatch cannot do without)
 };
 std::deque<Entry> queue;
+// Count only jobs still queued. A replay draw can keep asking for a pipeline while its job is
+// already running, and scanning every unrelated queued job holds the worker mutex.
+std::unordered_map<const std::atomic<bool>*, size_t> queued_flags;
 std::atomic<int> pending{0};
 // (hookshot) the storm hold's quiet clock, in presents: the last present the draw path noted (jobs_frame_note) and the
 // last present a job was pushed in. The churn of a cold area's arrival is the pushes themselves — its fade rewriting
@@ -78,6 +82,12 @@ unsigned storm_workers_wanted() {
     return n;
 }
 
+void forget_queued_flag(const std::atomic<bool>* flag) {   // (mu held)
+    if (!flag) return;
+    const auto it = queued_flags.find(flag);
+    if (--it->second == 0) queued_flags.erase(it);
+}
+
 void worker(bool extra) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     SetThreadDescription(GetCurrentThread(), extra ? L"mkw_vk storm worker" : L"mkw_vk worker");
@@ -88,6 +98,7 @@ void worker(bool extra) {
             std::unique_lock lk(mu);
             (extra ? storm_cv : work_cv).wait(lk, [extra] { return !queue.empty() && (!extra || boost.load(std::memory_order_relaxed)); });
             fn = std::move(queue.front().fn);
+            forget_queued_flag(queue.front().flag);
             queue.pop_front();
             if (demand_pos) demand_pos--;   // (the promoted block's front went)
         }
@@ -116,8 +127,14 @@ void jobs_push(std::function<void()> fn, bool urgent, const std::atomic<bool>* f
         std::lock_guard lk(mu);
         if (!started) start();
         const uint64_t now = frame_noted.load(std::memory_order_relaxed);
-        if (urgent) queue.push_front({std::move(fn), flag, now, true});
-        else queue.push_back({std::move(fn), flag, now, false});
+        if (flag) ++queued_flags[flag];
+        try {
+            if (urgent) queue.push_front({std::move(fn), flag, now, true});
+            else queue.push_back({std::move(fn), flag, now, false});
+        } catch (...) {
+            forget_queued_flag(flag);
+            throw;
+        }
         pending++;
         last_push_frame.store(now, std::memory_order_relaxed);
         wake_storm = boost.load(std::memory_order_relaxed);
@@ -174,10 +191,11 @@ bool jobs_wait(const std::atomic<bool>& flag) {
     // storm sampled state not yet settled (cyan/white areas, green bands on slower GPUs, why v0.4.3 had it off), and the hold now
     // withholds those presents until the queue drains. RX_VK_JOB_STEAL=0: the arrival waits as in v0.4.2)
     static const bool steal = !getenv("RX_VK_JOB_STEAL") || atoi(getenv("RX_VK_JOB_STEAL")) != 0;
-    if (steal && !flag.load(std::memory_order_acquire))
+    if (steal && !flag.load(std::memory_order_acquire) && queued_flags.contains(&flag))
         for (auto it = queue.begin(); it != queue.end(); ++it)
             if (it->flag == &flag) {
                 std::function<void()> fn = std::move(it->fn);
+                forget_queued_flag(it->flag);
                 queue.erase(it);
                 if (demand_pos) demand_pos--;
                 lk.unlock();
@@ -214,6 +232,7 @@ void jobs_demand(const std::atomic<bool>& flag) {
     if (now != demand_frame) demand_frame = now, demand_pos = 0;   // (the newest present's draws first)
     size_t urgent = 0;
     while (urgent < queue.size() && queue[urgent].urgent) urgent++;
+    if (queue.size() - urgent > 32 && queue[urgent].flag != &flag && !queued_flags.contains(&flag)) return;
     for (size_t i = urgent; i < queue.size(); i++) {
         if (queue[i].flag != &flag) continue;
         if (queue[i].demand == now && queue[i].demand != 0 && i < urgent + demand_pos) return;   // (already moved up this present)
