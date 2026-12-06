@@ -7,7 +7,7 @@ installed by mkwvk_init) now tries again every 50 ms for up to 5 s while the com
 out-of-memory line and notice (MkwVkHost::out_of_memory, API version 15), after which the game stops.
 
 Compiles the real new_refused cut out of vk_main.cpp with a fake host and commit (tests/renderer_new_handler_test.cpp), each
-case in its own process:
+case in its own process with a clock advanced by each retry:
 
 - plenty / unknown: 4 GB or more of commit left, or not known: the std::bad_alloc as before, at once (a bad shader's size is
   not the limit, and its catch still holds it);
@@ -71,6 +71,7 @@ def main():
     check_sites()
     main_cpp = (ROOT / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")
     piece = block(main_cpp, "static void new_refused()")
+    piece = piece.replace("std::chrono::steady_clock", "TestClock").replace("std::this_thread::sleep_for", "TestClock::sleep_for")
     cc = shutil.which(args.cc) or shutil.which("clang++")
     if not cc:
         raise SystemExit("test_renderer_new_handler: no C++ compiler %r (pass --cc)" % args.cc)
