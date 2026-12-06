@@ -101,7 +101,7 @@ class AstcBatchTests(unittest.TestCase):
             self.assertIn(need, gate)
         key = u[u.index("if (cache_this) {"):u.index("cache_key = h | 1;")]
         for need in ("tex.format", "tex.width << 32 | tex.height", "tex.layers << 32 | tex.levels", "pc.level << 32 | pc.layer",
-                     "pc.from", "sizeof pc.pc", "bcc_bytes_hash(h, guest_bytes(tex.gpu + at, n, hs), n)"):
+                     "pc.from", "bcc_metadata_hash(h, pc.pc)", "bcc_bytes_hash(h, guest_bytes(tex.gpu + at, n, hs), n)"):
             self.assertIn(need, key, "the cache key leaves out " + need)
         self.assertLess(u.index("if (hit.buf) {"), u.index("const Staging s = staging("), "a hit still stages and decodes")
         self.assertIn("entry.bytes == bcc_size(tex, pieces) && entry.made_value <= completed_value", u)

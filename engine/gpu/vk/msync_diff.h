@@ -7,6 +7,7 @@
 // 8 stripes, so chunks that hold the same words in another order hash apart; murmur3's finaliser mixes the four lanes.
 // Same result with or without AVX2 (tests/test_msync_diff.py checks both forms against a Python model, and the run splitting).
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #if defined(__AVX2__)
@@ -78,6 +79,61 @@ inline uint64_t chunk_hash(const uint8_t* p) {
     return finish(a);
 #else
     return chunk_hash_scalar(p);
+#endif
+}
+
+// All-zero stripes add a fixed contribution to each lane. Keep it with the initial state for short inputs.
+struct ZeroSuffix {
+    alignas(32) uint64_t a[9][4]{};
+    constexpr ZeroSuffix() {
+        for (unsigned i = 0; i < 4; ++i) {
+            a[8][i] = kKeys.init[i];
+            for (int stripe = 7; stripe >= 0; --stripe) {
+                const uint64_t key = kKeys.k[stripe][i];
+                a[stripe][i] = a[stripe + 1][i] + (key & 0xffffffffull) * (key >> 32);
+            }
+        }
+    }
+};
+inline constexpr ZeroSuffix kZeroSuffix{};
+/// The original chunk hash over Bytes followed by zeroes up to kChunk. Only touch the input Bytes.
+template<std::size_t Bytes>
+inline uint64_t padded_chunk_hash(const uint8_t* p) {
+    static_assert(Bytes <= kChunk);
+    constexpr std::size_t full = Bytes / 32, tail = Bytes % 32, used = full + (tail != 0);
+#if defined(__AVX2__)
+    auto acc = _mm256_load_si256((const __m256i*)kZeroSuffix.a[used]);
+    auto add = [&](const uint8_t* data, std::size_t i) {
+        const auto v = _mm256_loadu_si256((const __m256i*)data);
+        const auto dk = _mm256_xor_si256(v, _mm256_load_si256((const __m256i*)kKeys.k[i]));
+        const auto prod = _mm256_mul_epu32(dk, _mm256_srli_epi64(dk, 32));
+        const auto swap = _mm256_shuffle_epi32(v, _MM_SHUFFLE(1, 0, 3, 2));
+        acc = _mm256_add_epi64(acc, _mm256_add_epi64(swap, prod));
+    };
+#else
+    uint64_t acc[4];
+    std::memcpy(acc, kZeroSuffix.a[used], sizeof acc);
+    auto add = [&](const uint8_t* data, std::size_t i) {
+        uint64_t words[4];
+        std::memcpy(words, data, sizeof words);
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            const uint64_t dk = words[lane] ^ kKeys.k[i][lane];
+            acc[lane] += words[lane ^ 1] + (dk & 0xffffffffull) * (dk >> 32);
+        }
+    };
+#endif
+    for (std::size_t i = 0; i < full; ++i) add(p + 32 * i, i);
+    if constexpr (tail != 0) {
+        uint8_t last[32]{};
+        std::memcpy(last, p + 32 * full, tail);
+        add(last, full);
+    }
+#if defined(__AVX2__)
+    alignas(32) uint64_t out[4];
+    _mm256_store_si256((__m256i*)out, acc);
+    return finish(out);
+#else
+    return finish(acc);
 #endif
 }
 

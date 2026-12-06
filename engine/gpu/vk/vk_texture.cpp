@@ -1479,6 +1479,10 @@ uint64_t bcc_bytes_hash(uint64_t h, const uint8_t* p, uint64_t n) {
     }
     return bcc_fold(h, n);
 }
+uint64_t bcc_metadata_hash(uint64_t h, const AstcPush& pc) {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&pc);
+    return bcc_fold(bcc_fold(h, msync_diff::padded_chunk_hash<sizeof pc>(bytes)), sizeof pc);
+}
 /// The bytes of all the pieces' blocks, in their order
 uint64_t bcc_size(const Texture& tex, const std::vector<AstcPiece>& pieces) {
     const uint64_t bb = bc_mode(tex.format) == 1 ? 8 : 16;
@@ -1900,7 +1904,7 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
         for (const AstcPiece& pc : pieces) {
             h = bcc_fold(h, (uint64_t)pc.level << 32 | pc.layer);
             h = bcc_fold(h, pc.from);
-            h = bcc_bytes_hash(h, (const uint8_t*)&pc.pc, sizeof pc.pc);
+            h = bcc_metadata_hash(h, pc.pc);
         }
         std::vector<uint8_t> hs;
         for (size_t k = 0; k < layers.size(); k++) {
@@ -4298,7 +4302,7 @@ bool bcd_key_of(const Texture& tex, uint64_t& key, uint64_t& size) {
     for (const AstcPiece& pc : pieces) {
         h = bcc_fold(h, (uint64_t)pc.level << 32 | pc.layer);
         h = bcc_fold(h, pc.from);
-        h = bcc_bytes_hash(h, (const uint8_t*)&pc.pc, sizeof pc.pc);
+        h = bcc_metadata_hash(h, pc.pc);
     }
     std::vector<uint8_t> hs;
     for (size_t k = 0; k < layers.size(); k++) {

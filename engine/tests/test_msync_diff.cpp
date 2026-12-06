@@ -5,6 +5,7 @@
 #include "../gpu/vk/msync_diff.h"
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <random>
 #include <set>
 
@@ -13,6 +14,13 @@ using namespace msync_diff;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 
+template<std::size_t Bytes>
+static void check_padded(const uint8_t* p) {
+    uint8_t padded[kChunk]{};
+    if constexpr (Bytes != 0) std::memcpy(padded, p, Bytes);
+    CHECK(padded_chunk_hash<Bytes>(p) == chunk_hash_scalar(padded));
+}
+
 int main() {
     std::mt19937_64 rng(48);
     alignas(64) uint8_t page[4096], other[4096];
@@ -20,6 +28,21 @@ int main() {
         for (auto& b : page) b = (uint8_t)rng();
         if (round % 7 == 0) std::memset(page, 0, sizeof page);   // (zero pages: common in the game's pools)
         for (unsigned c = 0; c < kChunks; c++) CHECK(chunk_hash(page + c * kChunk) == chunk_hash_scalar(page + c * kChunk));
+        // ASTC metadata uses 40 bytes. Check stripe boundaries and unaligned starts too.
+        const auto* short_input = page + round % 31;
+        check_padded<0>(nullptr);
+        check_padded<1>(short_input);
+        check_padded<31>(short_input);
+        check_padded<32>(short_input);
+        check_padded<33>(short_input);
+        check_padded<40>(short_input);
+        check_padded<41>(short_input);
+        check_padded<63>(short_input);
+        check_padded<64>(short_input);
+        check_padded<127>(short_input);
+        check_padded<128>(short_input);
+        check_padded<255>(short_input);
+        check_padded<256>(short_input);
         uint64_t a[kChunks], b[kChunks];
         page_hash(page, a);
         std::memcpy(other, page, sizeof page);
