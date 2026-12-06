@@ -114,17 +114,13 @@ class AstcBatchTests(unittest.TestCase):
         self.assertIn("if (entry.last_value > completed || (entry.pin && entry.pin->load() > 0)) { ++i; continue; }", free)
         self.assertIn("bcc_free_done(completed);", block(self.tex, "void texture_frame(uint64_t completed) {"))
 
-    def test_one_layer_cache_copies_the_encoded_blocks(self):
-        encode = block(self.tex, "void bc_encode_into(")
-        image = encode.index("vkCmdCopyBufferToImage(")
-        copy = encode.index("vkCmdCopyBuffer(cmd, bc_out, cache")
-        self.assertTrue(image < copy < encode.rindex("full_barrier(cmd);"))
-        self.assertIn("(uint64_t)pc.blocks_x * pc.blocks_y * n * (mode == 1 ? 8 : 16)", encode)
-        self.assertIn("const VkBufferCopy copy{0, 0,", encode)
-        one_layer = self.upload[self.upload.index("const VkBuffer direct_cache"):]
-        self.assertIn("pieces.size() == 1 ? entry.buf", one_layer)
-        self.assertIn("VK_NULL_HANDLE, direct_cache);", one_layer)
-        self.assertIn("if (entry.buf && !direct_cache)", one_layer)
+    def test_one_layer_cache_gathers_the_encoded_blocks(self):
+        one_layer = self.upload[self.upload.index("for (size_t k0 = 0; k0 < layers.size();)"):]
+        gather = one_layer.index("const auto regions = bcc_regions(tex, pieces);")
+        self.assertIn("bc_encode_into(", one_layer[:gather])
+        self.assertIn("if (entry.buf)", one_layer[:gather])
+        self.assertEqual(one_layer.count("vkCmdCopyImageToBuffer"), 1)
+        self.assertLess(gather, one_layer.index("vkCmdCopyImageToBuffer"))
         self.assertLess(one_layer.index("vkCmdCopyImageToBuffer"), one_layer.index("bcc_end_write("))
         publish = block(self.tex, "void bcc_end_write(")
         self.assertIn("entry.last_value = entry.made_value = rec_value;", publish)

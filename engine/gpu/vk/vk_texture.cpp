@@ -1157,8 +1157,7 @@ uint32_t bc_mode(VkFormat f) {
 
 /// Encodes scratch layers [0, n) (a w x h region at its corner) and copies the blocks into dst's level and layers
 void bc_encode_into(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint32_t n, Texture& dst, uint32_t level,
-                    uint32_t layer, int dx, int dy, VkImageView from = VK_NULL_HANDLE,
-                    VkBuffer cache = VK_NULL_HANDLE) {
+                    uint32_t layer, int dx, int dy, VkImageView from = VK_NULL_HANDLE) {
     full_barrier(cmd);
     const uint32_t mode = bc_mode(dst.format);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, mode == 3 ? bc_pipe : bc17_pipe);
@@ -1177,10 +1176,6 @@ void bc_encode_into(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint32_t n, Tex
     full_barrier(cmd);
     const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, n}, {dx, dy, 0}, {w, h, 1}};
     vkCmdCopyBufferToImage(cmd, bc_out, dst.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-    if (cache) {
-        const VkBufferCopy copy{0, 0, (uint64_t)pc.blocks_x * pc.blocks_y * n * (mode == 1 ? 8 : 16)};
-        vkCmdCopyBuffer(cmd, bc_out, cache, 1, &copy);
-    }
     full_barrier(cmd);   // (the scratch and the buffer are the next part's)
 }
 
@@ -2028,9 +2023,6 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
             astc_trace_note(tex);
             return true;
         }
-        // A single piece can go straight from the encoder to the cache. With multiple pieces one
-        // image gather avoids an extra buffer copy and DMA setup for each piece.
-        const VkBuffer direct_cache = pieces.size() == 1 ? entry.buf : VK_NULL_HANDLE;
         for (uint32_t level = 0; level < tex.levels; level++) {
             const LevelGeo g = level_geo(tex, level);
             const uint64_t off = g.offset - tail0;
@@ -2074,12 +2066,13 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
                 if (tex.bc_resized)
                     bc_encode_resized(cmd, g.w, g.h, iw, ih, n, tex, level, layers[k0]);
                 else
-                    bc_encode_into(cmd, iw, ih, n, tex, level, layers[k0], 0, 0,
-                                   small ? bc_small_view : VK_NULL_HANDLE, direct_cache);
+                    bc_encode_into(cmd, iw, ih, n, tex, level, layers[k0], 0, 0, small ? bc_small_view : VK_NULL_HANDLE);
                 k0 = k1;
             }
         }
-        if (entry.buf && !direct_cache) {
+        // Gather after the single-scratch path reaches the complete texture. The encoder's repeated
+        // scratch reuse needs no extra buffer copy between dispatches.
+        if (entry.buf) {
             const auto regions = bcc_regions(tex, pieces);
             full_barrier(cmd);
             vkCmdCopyImageToBuffer(cmd, tex.image, VK_IMAGE_LAYOUT_GENERAL, entry.buf, (uint32_t)regions.size(), regions.data());
