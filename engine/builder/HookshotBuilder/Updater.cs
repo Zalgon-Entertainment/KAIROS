@@ -38,6 +38,7 @@ static class Updater
     /// The latest release's tag, quietly (null: GitHub did not answer); a few tries, 20 s at most
     public static async Task<string?> LatestTag()
     {
+        if (BuildProfile.Local != null) return null;
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("HeyListenBuilder");
         for (var attempt = 0; attempt < 3; attempt++)
@@ -77,6 +78,7 @@ static class Updater
     /// parts that changed) and starts it with the same args; this one closes. (no args: the new builder opens as it does)
     public static async Task RunLatestSetup(MainWindow w, IEnumerable<string> args)
     {
+        if (BuildProfile.Local != null) throw new InvalidOperationException("KAIROS uses the local checkout for updates.");
         var token = w.DownloadToken;
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("HeyListenBuilder");
@@ -123,7 +125,7 @@ static class Updater
             return;
         }
         // (already the new release, or just downloaded: no second download)
-        if (fetched || (tag != null && tools.Version == tag))
+        if (BuildProfile.Local != null || fetched || (tag != null && tools.Version == tag))
         {
             w.UpdateBuild(tools, folder);
             return;

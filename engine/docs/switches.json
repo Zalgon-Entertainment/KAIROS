@@ -226,7 +226,7 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1749
+     "line": 1752
     },
     {
      "path": "third_party/a64-kit/lift/a64_lift.py",
@@ -235,7 +235,7 @@
    ],
    "default": "unset",
    "values": "text",
-   "explanation": "undocumented: nx2/make_game.py:1749 reads it as a path: `env[\"A64_HOT_FUNCS\"] = os.path.join(work, \"hot_funcs.txt\")`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/make_game.py:1752 reads it as a path: `env[\"A64_HOT_FUNCS\"] = os.path.join(work, \"hot_funcs.txt\")`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -3988,11 +3988,11 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2001
+     "line": 2004
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2002
+     "line": 2005
     }
    ],
    "default": "unset",
@@ -4017,11 +4017,11 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1998
+     "line": 2001
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1999
+     "line": 2002
     }
    ],
    "default": "unset",
@@ -4134,7 +4134,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1642
+     "line": 1645
     }
    ],
    "default": "",
@@ -4188,7 +4188,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 2013
+     "line": 2016
     }
    ],
    "default": "",
@@ -4412,10 +4412,6 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1598
-    },
-    {
-     "path": "nx2/make_game.py",
      "line": 1599
     },
     {
@@ -4425,6 +4421,10 @@
     {
      "path": "nx2/make_game.py",
      "line": 1601
+    },
+    {
+     "path": "nx2/make_game.py",
+     "line": 1602
     }
    ],
    "default": "unset",
@@ -4804,7 +4804,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1817
+     "line": 1820
     }
    ],
    "default": "unset",
@@ -4837,7 +4837,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1895
+     "line": 1898
     }
    ],
    "default": "unset",
@@ -4928,7 +4928,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1649
+     "line": 1652
     }
    ],
    "default": "",
@@ -11045,12 +11045,12 @@
    "files": [
     {
      "path": "nx2/make_game.py",
-     "line": 1552
+     "line": 1553
     }
    ],
    "default": "",
    "values": "text",
-   "explanation": "undocumented: nx2/make_game.py:1552 reads it as a text value: `name = (locale.getlocale()[0] or os.environ.get(\"LANG\", \"\")).split(\".\")[0]`. No comment in the source says what it changes.",
+   "explanation": "undocumented: nx2/make_game.py:1553 reads it as a text value: `name = (locale.getlocale()[0] or os.environ.get(\"LANG\", \"\")).split(\".\")[0]`. No comment in the source says what it changes.",
    "comment": null,
    "documented_in": null,
    "source": "undocumented",
@@ -11103,7 +11103,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1587
+     "line": 1588
     },
     {
      "path": "scripts/oot_saves.py",
@@ -15037,7 +15037,7 @@
     },
     {
      "path": "nx2/make_game.py",
-     "line": 1751
+     "line": 1754
     }
    ],
    "default": "",

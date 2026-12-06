@@ -15,7 +15,7 @@ sealed record Tools(string Root, string Python, string[]? PythonArgs = null)
     {
         var at = AppContext.BaseDirectory;
         var bundled = Path.Combine(at, "tools");
-        if (File.Exists(Path.Combine(bundled, "nx2", "make_game.py")))
+        if (BuildProfile.Local == null && File.Exists(Path.Combine(bundled, "nx2", "make_game.py")))
         {
             var py = Path.Combine(bundled, "python", "python.exe");
             return new Tools(bundled, File.Exists(py) ? py : "python");
@@ -26,6 +26,7 @@ sealed record Tools(string Root, string Python, string[]? PythonArgs = null)
             if (File.Exists(Path.Combine(d.FullName, "nx2", "make_game.py")) &&
                 at.StartsWith(Path.Combine(d.FullName, "builder") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
+                if (BuildProfile.Local is { } local) return new Tools(d.FullName, local.Python);
                 var (exe, args) = PythonOnPath();
                 return new Tools(d.FullName, exe, args);
             }
@@ -113,6 +114,7 @@ sealed class Runner
             var path = Path.Combine(tools.Root, folder);
             if (Directory.Exists(path)) si.Environment[name] = path;
         }
+        BuildProfile.Local?.Apply(si);
         foreach (var a in tools.PythonArgs ?? Array.Empty<string>()) si.ArgumentList.Add(a);
         si.ArgumentList.Add("-I");
         si.ArgumentList.Add(Path.Combine(tools.Root, "nx2", "make_game.py"));
@@ -179,6 +181,10 @@ sealed class Runner
                 return (false, lastError ?? "The game tools stopped without saying why (exit code " + p.ExitCode + ").");
             }
             return result;
+        }
+        catch (FileNotFoundException e) when (BuildProfile.Local != null)
+        {
+            return (false, e.Message);
         }
         catch (Exception)
         {

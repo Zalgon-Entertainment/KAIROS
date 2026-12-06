@@ -9,8 +9,8 @@
     <AssemblyName>HeyListenBuilder</AssemblyName>
     <RootNamespace>HookshotBuilder</RootNamespace>
     <Version>0.1.0</Version>
-    <Product>HeyListen Builder</Product>
-    <Company>HeyListen (a fork of Hookshot)</Company>
+    <Product>KAIROS Builder</Product>
+    <Company>KAIROS (based on HeyListen and Hookshot)</Company>
     <Copyright>GPL-3.0-or-later. HeyListen is a fork of Hookshot by NotRexed</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -31,6 +31,7 @@
     <Resource Include="Fonts\*.ttf" />
     <Resource Include="Images\heylisten.png" />
     <None Include="Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

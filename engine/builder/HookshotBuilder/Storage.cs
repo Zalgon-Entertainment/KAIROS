@@ -11,7 +11,7 @@ namespace HookshotBuilder;
 /// game uses, and its copy of the game files (.hookshot_exefs) is what updates build from
 static class Storage
 {
-    public static string Base => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HeyListenBuilder");
+    public static string Base => BuildProfile.Local?.StateDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HeyListenBuilder");
 
     /// About what a build leaves in the build files folder (the translated code and its compiled objects): said before the build
     public const long BuildFilesBytes = 4L << 30;
@@ -49,12 +49,14 @@ static class Storage
     public static void MoveWork(string? picked)
     {
         var old = Work;
-        var to = picked == null ? Base : Path.Combine(picked, "HeyListen build files");
+        var to = picked == null ? Base : Path.Combine(picked, BuildProfile.Local == null ? "HeyListen build files" : "KAIROS build files");
         if (Same(old, to)) return;
         Directory.CreateDirectory(to);
         Directory.CreateDirectory(Base);
         if (picked == null) File.Delete(Path.Combine(Base, "work.txt"));
         else File.WriteAllText(Path.Combine(Base, "work.txt"), to);
+        // Leave the previous local workspace on disk when the player changes locations.
+        if (BuildProfile.Local != null) return;
         foreach (var d in WorkParts(old)) Delete(d);
         if (!Same(old, Base))
             try { Directory.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (only when empty)

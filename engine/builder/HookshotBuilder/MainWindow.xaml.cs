@@ -51,7 +51,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        OutPath.Text = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games", "HeyListen");
+        OutPath.Text = BuildProfile.Local?.OutputDirectory ??
+            System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games", "KAIROS");
         LanguageBox.ItemsSource = Strings.All;
         LanguageBox.SelectedItem = lang;
         WorkerBox.ItemsSource = BuildWorkers.Choices(Environment.ProcessorCount);
@@ -68,9 +69,13 @@ public partial class MainWindow : Window
         };
         Loaded += (_, _) => Start();
         var tools = Tools.Find();
-        ToolsNote.Text = tools != null
-            ? "Nothing else to install: HeyListen's own build tools are here, downloaded and checked by its setup."
-            : "HeyListen's build tools are missing from its folder. Press Build and HeyListen offers to download them again.";
+        ToolsNote.Text = (BuildProfile.Local != null, tools != null) switch
+        {
+            (true, true) => "KAIROS uses the local checkout and its configured build tools.",
+            (true, false) => "KAIROS could not find the local checkout. Keep this builder in its published folder.",
+            (false, true) => "Build tools installed and verified by setup.",
+            _ => "Build tools are missing. Setup can download them again."
+        };
         SetStep(0);
         Refresh();
     }
@@ -100,7 +105,7 @@ public partial class MainWindow : Window
         }
         if (LaunchArg() is { } launchFolder)   // (HeyListen Launcher.exe in the game folder)
         {
-            SplashText.Text = "Starting HeyListen…";
+            SplashText.Text = "Starting KAIROS…";
             await Task.Delay(700);
             ShowMain();
             ShowLauncher(launchFolder);
@@ -203,7 +208,7 @@ public partial class MainWindow : Window
                 break;
             default:
                 FilesTitle.Text = "Build your game";
-                FilesSub.Text = "Pick your game files and where the game goes. HeyListen does the rest, once.";
+                FilesSub.Text = "Pick your game files and where the game goes. KAIROS does the rest, once.";
                 BuildButton.Content = "Build the game";
                 break;
         }
@@ -227,7 +232,7 @@ public partial class MainWindow : Window
         OutPath.Text = folder;
         StepPill.Visibility = Visibility.Collapsed;
         var game = GameVersion(folder) ?? ReadVersion(folder);
-        LaunchVersion.Text = (game != null ? $"HeyListen {game}" : "HeyListen") + " · " + folder;
+        LaunchVersion.Text = (game != null ? $"KAIROS {game}" : "KAIROS") + " · " + folder;
         LaunchPlay.IsEnabled = File.Exists(GameExe(folder));
         ShowPage(LaunchPage);
         latestTag = Environment.GetEnvironmentVariable("HOOKSHOT_LATEST_TAG") is { Length: > 0 } fake ? (fake == "none" ? null : fake) : await Updater.LatestTag();
@@ -294,15 +299,15 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo(launchFolder) { UseShellExecute = true });
 
     // ---- what the player chose last time (BuilderSettings.cs): builder-settings.json beside the versions ----
-    static string SettingsPath => System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HeyListenBuilder", "builder-settings.json");
+    static string SettingsPath => System.IO.Path.Combine(Storage.Base, "builder-settings.json");
 
     void ApplySettings()
     {
         var s = BuilderSettings.Load(SettingsPath);
         if (s == null) return;
         PrepareTick.IsChecked = !s.PrepareLater;
-        if (!string.IsNullOrEmpty(s.Out)) OutPath.Text = s.Out;
+        if (!string.IsNullOrEmpty(s.Out) && (BuildProfile.Local == null || GameVersion(s.Out) != null || HasInstallSpace(s.Out)))
+            OutPath.Text = s.Out;
         DlssTick.IsChecked = s.Dlss;
         CodeModsTick.IsChecked = s.CodeMods;
         FsrTick.IsChecked = s.Fsr;
@@ -320,6 +325,19 @@ public partial class MainWindow : Window
                 dumps.Insert(0, new Dump(info.FullName, "Last time", info.Length, info.LastWriteTime));
             }
             chosenNup = s.Nup;
+        }
+    }
+
+    static bool HasInstallSpace(string folder)
+    {
+        try
+        {
+            var root = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(folder));
+            return root != null && new DriveInfo(root).AvailableFreeSpace >= NeededBytes;
+        }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -618,7 +636,7 @@ public partial class MainWindow : Window
     {
         if (!File.Exists(System.IO.Path.Combine(x, "main")))
         {
-            MessageBox.Show(this, "That exefs folder has no file named main.", "HeyListen");
+            MessageBox.Show(this, "That exefs folder has no file named main.", "KAIROS");
             return;
         }
         sourcePicked = true;
@@ -640,7 +658,7 @@ public partial class MainWindow : Window
 
     void BrowseWork(object sender, RoutedEventArgs e)
     {
-        if (PickFolder("Choose where HeyListen keeps its build files") is not { } picked) return;
+        if (PickFolder("Choose where KAIROS keeps its build files") is not { } picked) return;
         ChangeWork(picked);
     }
 
@@ -651,7 +669,7 @@ public partial class MainWindow : Window
         try { Storage.MoveWork(picked); }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(this, $"HeyListen cannot keep its build files there: {x.Message}", "HeyListen");
+            MessageBox.Show(this, $"KAIROS cannot keep its build files there: {x.Message}", "KAIROS");
         }
         Refresh();
     }
@@ -743,7 +761,7 @@ public partial class MainWindow : Window
                 try { await Updater.RunLatestSetup(this, Array.Empty<string>()); }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, ex.Message + " You can also download HeyListenBuilder.exe from the releases page.", "HeyListen");
+                    MessageBox.Show(this, ex.Message + " You can also download HeyListenBuilder.exe from the releases page.", "KAIROS");
                     RefreshMode();
                 }
                 return;
@@ -807,7 +825,7 @@ public partial class MainWindow : Window
     async void CodeModsList(object sender, RoutedEventArgs e)
     {
         var tools = Tools.Find();
-        if (tools == null) { MessageBox.Show(this, "The build tools are not in HeyListen's folder.", "HeyListen"); return; }
+        if (tools == null) { MessageBox.Show(this, "The build tools are not in HeyListen's folder.", "KAIROS"); return; }
         var mods = await CodeMods.List(tools, OutPath.Text);
         CodeMods.Show(this, mods, OutPath.Text, canRebuild: false);
     }
@@ -817,7 +835,7 @@ public partial class MainWindow : Window
     async void LaunchCodeModsClick(object sender, RoutedEventArgs e)
     {
         var tools = Tools.Find();
-        if (tools == null) { MessageBox.Show(this, "The build tools are not in HeyListen's folder.", "HeyListen"); return; }
+        if (tools == null) { MessageBox.Show(this, "The build tools are not in HeyListen's folder.", "KAIROS"); return; }
         var mods = await CodeMods.List(tools, launchFolder);
         if (CodeMods.Show(this, mods, launchFolder, canRebuild: true) is not { Rebuild: true } pick) return;
         BeginUpdate(launchFolder, null);
@@ -882,7 +900,7 @@ public partial class MainWindow : Window
         try { workers = BuildWorkers.Selected(WorkerBox.SelectedItem); }
         catch (ArgumentException e)
         {
-            MessageBox.Show(this, e.Message, "HeyListen");
+            MessageBox.Show(this, e.Message, "KAIROS");
             return;
         }
         if (!keepRows)
@@ -1214,6 +1232,7 @@ public partial class MainWindow : Window
         problemIsTools = tools;
         ProblemSteps.Children.Clear();
         ProblemSub.Text = updating ? "Your current game is unchanged and still plays." : "Nothing was changed in your game folder.";
+        if (BuildProfile.Local != null) tools = false;
         if (tools)
         {
             ProblemTitle.Text = "The build tools need repairing";
@@ -1360,7 +1379,7 @@ public partial class MainWindow : Window
 
     void CloseWindow(object sender, RoutedEventArgs e)
     {
-        if (runner != null && MessageBox.Show(this, T(S.CloseQuestion), "HeyListen", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (runner != null && MessageBox.Show(this, T(S.CloseQuestion), "KAIROS", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         runner?.Cancel();
         Close();
     }

@@ -1477,6 +1477,7 @@ def parse_args():
     p.add_argument("--jobs", type=int)
     p.add_argument("--language", default="en-US", help="the game's language: a code from LANGUAGES, written to language.txt")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--check-tools", action="store_true", help="check installed build tools without reading game files")
     p.add_argument("--update", help="a game folder built before: built again from the game files it keeps (the game's update offer)")
     p.add_argument("--no-prepare-shaders", action="store_true",
                    help="leave the shaders' preparation to the game's first start (the builder's \"Prepare shaders now\" unticked)")
@@ -1606,6 +1607,8 @@ def prepare_setup(a):
 def main(a=None):
     if a is None:
         a = parse_args()
+    if getattr(a, "check_tools", False):
+        return check_builder_tools(a.work)
     prepare_setup(a)
     if getattr(a, "fsr_runtime_only", False):
         return fsr_runtime_only(a)
@@ -2029,6 +2032,26 @@ def main(a=None):
     else:
         prepare_shaders([os.path.join(game_dir, BESIDE[0]), "--prepare-shaders"], out)
     say("done", out)
+
+
+def check_builder_tools(work):
+    """Check the compiler and renderer dependencies without reading any game input."""
+    check_windows_sdk()
+    check_cpp_library(_toolchain)
+    print("Python: " + sys.executable)
+    print("Linker: " + _toolchain.need(_toolchain.find("lld")))
+    print("Temporary directory: " + tempfile.gettempdir())
+    for package in ("lz4.frame", "numpy", "capstone", "unicorn", "zstandard"):
+        importlib.import_module(package)
+        print("Python module: " + package)
+    from build import cpm_package
+    for name in ("vulkanheaders", "spirv-headers", "vulkanmemoryallocator"):
+        path = cpm_package(name)
+        if not path or not os.path.isdir(os.path.join(path, "include")):
+            fail("Missing renderer headers: " + name)
+        print("Renderer headers: " + path)
+    print("Build sources: " + ROOT)
+    print("Build working directory: " + os.path.abspath(work))
 
 
 def cli():
