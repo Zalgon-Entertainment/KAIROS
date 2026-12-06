@@ -3,8 +3,8 @@
 // ImGui takes no input of its own: the menu keeps its keys, gamepad and mouse (vk_menu.cpp menu_tick).
 // Textures (the fonts' glyphs, the logo) are copied in on the present's own command buffer, before its render pass: the
 // backend's own upload (a submit and vkQueueWaitIdle on the queue) is never used, so a new glyph never stalls the game.
-// Fonts: the game's own menu font, read in memory from the player's game files (romfs Font2, vk_game_font.h), never written
-// anywhere; else Libertinus (SIL OFL 1.1, third_party/fonts, compiled in by nx2/ui_fonts.py).
+// KAIROS uses Libertinus (SIL OFL 1.1, third_party/fonts, compiled in by nx2/ui_fonts.py). The original menu fonts can
+// still be loaded into memory from the player's files (romfs Font2, vk_game_font.h).
 #include "vk_imgui.h"
 
 #include <algorithm>
@@ -74,13 +74,13 @@ ImFont* bundled_font(const unsigned char* data, unsigned size, const char* name)
     snprintf(cfg.Name, sizeof cfg.Name, "%s", name);
     return ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*)data, (int)size, 18.0f, &cfg);
 }
-/// The fonts: the game's own when its files have them (all three or none, so the menu never mixes the two), else Libertinus
+/// Use bundled Libertinus by default. The optional original font set must load all three faces.
 void load_fonts() {
-    const char* off = getenv("RX_VK_UI_GAME_FONT");   // (0: Libertinus whatever the game's files have)
+    const char* original = getenv("RX_VK_UI_GAME_FONT");   // (1: use the original menu fonts when present; defaults to Libertinus)
     ImFont* body = nullptr;
     ImFont* strong = nullptr;
     ImFont* heading = nullptr;
-    if (!(off && *off == '0')) {
+    if (original && *original && *original != '0') {
         body = game_font("ClarimoUDPE-Regular");
         strong = body ? game_font("ClarimoUDPE-DemiBold") : nullptr;
         heading = strong ? game_font("CetraDisplayPro-Medium") : nullptr;
@@ -92,7 +92,7 @@ void load_fonts() {
         body = bundled_font(hookshot_font_body, hookshot_font_body_size, "Libertinus Sans");
         strong = bundled_font(hookshot_font_strong, hookshot_font_strong_size, "Libertinus Sans Bold");
         heading = bundled_font(hookshot_font_heading, hookshot_font_heading_size, "Libertinus Serif Semibold");
-        logf("vk: ui: the bundled font (Libertinus): the game's files have no menu font");
+        logf("vk: ui: the bundled KAIROS font (Libertinus)");
     }
     fonts_ = {body, strong, heading};
 }

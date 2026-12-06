@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Sacrappy
 
-// The Insert menu. Drawn with Dear ImGui over the window's image at the last step of a present (menu_record; vk_imgui.h, in the
-// game's style: vk_ui.h), so it costs nothing while closed and it never touches the game's picture, nor what frame interpolation
+// The Insert menu. Drawn with Dear ImGui over the window's image at the last step of a present (menu_record, vk_imgui.h,
+// KAIROS styling in vk_ui.h), so it costs nothing while closed and it never touches the game's picture, nor what frame interpolation
 // sees. The FPS counter and the start-up screen are drawn the same way. Insert or F1 opens and closes it by default.
 // Up and Down choose, Left and Right change, Esc closes; the game gets no keyboard input while it is open.
 // (hookshot) A gamepad's Home button, its touchpad's click (DualSense, DualShock 4), or Select and Start together, opens it too; the D-pad chooses and changes, the button
@@ -2087,30 +2087,31 @@ void help_box(ui::Ctx& c, float x0, float x1, float y0, const char* title, const
     }
     c.d->PopClipRect();
 }
-/// The menu's column: from the safe margin to about 58% of the width (wide enough for a row at any unit); the help box beside it,
+/// The menu's column: from the safe margin to about 62% of the width (wide enough for a row at any unit); the help box beside it,
 /// or, on a narrow window, over the column's foot (*narrow)
 void columns(const ui::Ctx& c, float* x0, float* x1, float* hx0, float* hx1, bool* narrow) {
     const float s = c.s;
-    *x0 = c.safe + 6 * s;
-    *x1 = std::min(c.w - c.safe, std::max(c.w * 0.585f, *x0 + 560 * s));
-    *hx0 = *x1 + 28 * s, *hx1 = c.w - c.safe;
+    *x0 = c.safe + 12 * s;
+    *x1 = std::min(c.w - *x0, std::max(c.w * 0.62f, *x0 + 524 * s));
+    *hx0 = *x1 + 24 * s, *hx1 = c.w - *x0;
     *narrow = *hx1 - *hx0 < 260 * s;
-    if (*narrow) *hx0 = *x0 + 20 * s, *hx1 = *x1 - 20 * s;
+    if (*narrow) {
+        *x1 = c.w - *x0;
+        *hx0 = *x0 + 12 * s, *hx1 = *x1 - 12 * s;
+    }
 }
 void column(ui::Ctx& c, float x0, float x1, float top) {
-    const float s = c.s;
-    c.d->AddRectFilled(ImVec2(x0, top), ImVec2(x1, c.h), ui::kColumn);
-    c.d->AddLine(ImVec2(x0, top), ImVec2(x0, c.h), ui::alpha(ui::kEdge, 1), 2 * s);
-    c.d->AddLine(ImVec2(x1, top), ImVec2(x1, c.h), ui::alpha(ui::kEdge, 1), 2 * s);
+    const ImVec2 a(x0, top + 12 * c.s), b(x1, ui::prompt_bar_top(c) - 8 * c.s);
+    c.d->AddRectFilled(a, b, ui::kColumn, 8 * c.s);
+    c.d->AddRect(a, b, ui::kBannerEdge, 8 * c.s, std::max(1.0f, c.s));
 }
-/// A row's name cell, selected or not, its tag (After restart) at its right end
 /// A row's name cell, selected or not; pending: a change that applies after a restart, a small gold diamond at its right end
 /// (the help says it in words)
 void name_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* name, bool sel, bool pending = false, float px = 18.5f, bool dim = false) {
     const float s = c.s, mid = (a.y + b.y) * 0.5f;
-    c.d->AddRectFilled(a, b, sel ? ui::kCellNameSel : ui::kCellName);
-    c.d->AddRect(a, b, ui::kEdge, 0, std::max(1.0f, s));
-    if (sel) c.d->AddRectFilled(a, ImVec2(a.x + 4 * s, b.y), ui::kGoldHi);
+    c.d->AddRectFilled(a, b, sel ? ui::kCellNameSel : ui::kCellName, 5 * s);
+    if (sel)
+        c.d->AddRectFilled(a + ImVec2(4 * s, 9 * s), ImVec2(a.x + 6 * s, b.y - 9 * s), ui::kGoldHi, s);
     float room = b.x - a.x - 36 * s;
     if (pending) {
         ui::diamond(c, ImVec2(b.x - 12 * s, mid), 4 * s, ui::kGoldHi);
@@ -2123,8 +2124,8 @@ void name_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* name, bool sel, bool 
 /// A value cell: a choice with arrows at its ends (left, right: whether it can go that way), gold when selected
 void choice_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const std::string& value, bool sel, bool left, bool right, bool fixed = false) {
     const float s = c.s, mid = (a.y + b.y) * 0.5f, in = 4 * s, px = 18 * s;
-    c.d->AddRectFilled(a, b, ui::kCellDark);
-    c.d->AddRect(a, b, ui::kEdge, 0, std::max(1.0f, s));
+    c.d->AddRectFilled(a, b, ui::kCellDark, 5 * s);
+    c.d->AddRect(a, b, ui::kEdge, 5 * s, std::max(1.0f, s));
     if (sel && !fixed) ui::gold(c, a + ImVec2(in, in), b - ImVec2(in, in));
     const ImU32 ink = sel && !fixed ? ui::kGoldInk : fixed ? ui::kDim : ui::kInk, arrow = sel && !fixed ? ui::kGoldInk : ui::kDim;
     if (left) ui::triangle(c, ImVec2(a.x + in + 11 * s, mid), 9 * s, 0, arrow);
@@ -2137,11 +2138,11 @@ void choice_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const std::string& value, bool 
 /// A value cell of two halves (a row of two values: On and Off), the chosen one filled
 void halves_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* lo, const char* hi, bool high, bool sel, bool fixed) {
     const float s = c.s, mid = (a.y + b.y) * 0.5f, in = 4 * s, px = 18 * s, xm = (a.x + b.x) * 0.5f;
-    c.d->AddRectFilled(a, b, ui::kCellDark);
-    c.d->AddRect(a, b, ui::kEdge, 0, std::max(1.0f, s));
+    c.d->AddRectFilled(a, b, ui::kCellDark, 5 * s);
+    c.d->AddRect(a, b, ui::kEdge, 5 * s, std::max(1.0f, s));
     const ImVec2 fa = high ? ImVec2(xm, a.y + in) : a + ImVec2(in, in), fb = high ? b - ImVec2(in, in) : ImVec2(xm, b.y - in);
     if (sel && !fixed) ui::gold(c, fa, fb);
-    else c.d->AddRectFilled(fa, fb, ui::kBronze);
+    else c.d->AddRectFilled(fa, fb, ui::kBronze, 4 * s);
     const ImU32 on = sel && !fixed ? ui::kGoldInk : ui::kInk;
     ui::text_mid_centre(c, high ? c.f.body : c.f.strong, px, (a.x + xm) * 0.5f, mid, high ? ui::kDim : on, lo);
     ui::text_mid_centre(c, high ? c.f.strong : c.f.body, px, (xm + b.x) * 0.5f, mid, high ? on : ui::kDim, hi);
@@ -2150,8 +2151,8 @@ void halves_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* lo, const char* hi,
 /// A slider's value cell: the value, a track with its knob along the cell's foot; *t0, *t1 the track (for the mouse)
 void slider_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* value, int permille, bool sel, float* t0, float* t1) {
     const float s = c.s, mid = (a.y + b.y) * 0.5f, in = 4 * s, px = 18 * s;
-    c.d->AddRectFilled(a, b, ui::kCellDark);
-    c.d->AddRect(a, b, ui::kEdge, 0, std::max(1.0f, s));
+    c.d->AddRectFilled(a, b, ui::kCellDark, 5 * s);
+    c.d->AddRect(a, b, ui::kEdge, 5 * s, std::max(1.0f, s));
     if (sel) ui::gold(c, a + ImVec2(in, in), b - ImVec2(in, in));
     const float x0 = a.x + in + 24 * s, x1 = b.x - in - 24 * s, xv = x0 + (x1 - x0) * permille / 1000.0f, ty = b.y - in - 5.5f * s;
     const ImU32 track = sel ? ui::alpha(ui::kGoldInk, 0.32f) : ui::rgba(255, 255, 255, 40), done = sel ? ui::kGoldInk : ui::kAccent;
@@ -2180,11 +2181,24 @@ std::string restart_line(ui::Ctx& c, float px, float width) {
     return line;
 }
 
+bool options_motion_enabled() {
+#ifdef _WIN32
+    // The animation is decorative. Respect the Windows animation preference for this run.
+    static const bool enabled = [] {
+        BOOL animate = TRUE;
+        return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) || animate;
+    }();
+    return enabled;
+#else
+    return true;
+#endif
+}
+
 void draw_options(ui::Ctx& c) {
     const float s = c.s, hh = banner_h(c);
     const char* const tab_titles[TAB_COUNT] = {"Graphics", "Gameplay", "Controls", "Debug", "Setup"};
     const int active_tab = cur_tab == TAB_MOTION ? TAB_CONTROLS : cur_tab;
-    draw_options_bar(c, hh, tab_titles, TAB_SETUP, active_tab, hover_tab, "KAIROS", hits);
+    draw_options_bar(c, hh, tab_titles, TAB_SETUP, active_tab, hover_tab, options_motion_enabled(), hits);
     // the rows, in the column; the help beside it
     float cx0, cx1, hx0, hx1;
     bool narrow;
@@ -2214,7 +2228,8 @@ void draw_options(ui::Ctx& c) {
     const float bar_top = ui::prompt_bar_top(c);   // (the strip itself drawn last, over all: below)
     float bottom = std::min(c.h - c.safe, bar_top) - 10 * s;   // (the rows end above the prompts)
     const bool after = restart_changed(selr);
-    const float rh = 40 * s, pitch = 48 * s, top = hh + 24 * s, rx0 = cx0 + 44 * s, rx1 = cx1 - 44 * s, split = rx0 + (rx1 - rx0) * 0.55f;
+    const float rh = 40 * s, pitch = 48 * s, top = hh + 28 * s, rx0 = cx0 + 28 * s, rx1 = cx1 - 20 * s,
+                split = rx0 + (rx1 - rx0) * 0.55f;
     if (narrow) {   // (the help over the column's foot, the rows above it: at most half the room, the rows get the rest)
         // (bound help height so it leaves room for at least one row above it)
         const float max_help = std::max(0.0f, (bottom - top - rh - 16 * s) * 0.5f);
@@ -2224,14 +2239,14 @@ void draw_options(ui::Ctx& c) {
         help_box(c, hx0, hx1, bottom + 8 * s, selr.name, selr.help, hint, pending_line.empty() ? nullptr : pending_line.c_str(), help_tall,
                  after, bottom + 8 * s, bar_top - 10 * s);
     } else {
-        help_box(c, hx0, hx1, std::max(hh + 26 * s, c.h * 0.30f), selr.name, selr.help, hint,
+        help_box(c, hx0, hx1, top, selr.name, selr.help, hint,
                  pending_line.empty() ? nullptr : pending_line.c_str(), help_tall, after, hh + 18 * s, bar_top - 12 * s);
     }
     // (guarantee bottom stays at or below top + rh so scroll_rows and PushClipRect never receive an inverted range)
     bottom = std::max(bottom, top + rh);
     int shown = 0;
     const float first = scroll_rows(cur_tab, count, sel, top, bottom, pitch, &shown);
-    scroll_bar(c, cx0 + 20 * s, top, top + shown * pitch - (pitch - rh), count, shown, first);
+    scroll_bar(c, cx0 + 13 * s, top, top + shown * pitch - (pitch - rh), count, shown, first);
     marquee_max = 0;   // (set again below while the selected row's value is too long)
     c.d->PushClipRect(ImVec2(cx0, top - 8 * s), ImVec2(cx1, bottom + 8 * s));
     for (int i = 0; i < count; i++) {
@@ -2246,7 +2261,7 @@ void draw_options(ui::Ctx& c) {
         }
         const bool selected = i == sel;
         name_cell(c, ImVec2(rx0, y), ImVec2(split, y + rh), r.name, selected, restart_changed(r), 18.5f, row_inactive(r.value));
-        const ImVec2 va(split, y), vb(rx1, y + rh);
+        const ImVec2 va(split + 6 * s, y), vb(rx1, y + rh);
         float t0 = 0, t1 = 0;
         const std::string tool = r.cheat >= 0 ? cheat_value(r.cheat) : "";
         const bool tool_toggle = r.cheat == 0 || r.cheat == 1 || r.cheat == 7;   // (On and Off: halves, as the tabs' toggles)
@@ -2460,15 +2475,14 @@ void draw_list(ui::Ctx& c, bool inv) {
     (void)(inv ? ui::prompt_bar(c, items, 5) : ui::prompt_bar(c, tele, 4));   // (the prompts, on top of the help and the rows)
 }
 
-void draw_ask(ui::Ctx& c) {
+void draw_ask(ui::Ctx& base) {
+    ui::Ctx c = base;
+    c.s = std::min(c.s, (c.w - 2 * c.safe) / 560);
     const float s = c.s, W = 560 * s, H = 232 * s;
     const ImVec2 p((c.w - W) * 0.5f, (c.h - H) * 0.5f), q = p + ImVec2(W, H);
-    ui::shadow(c, p, q, 30 * s, 1.0f, 8 * s);
-    c.d->AddRectFilled(p, q, ui::rgba(36, 28, 19, 250));
-    c.d->AddRect(p, q, ui::rgba(122, 98, 64, 230), 0, 2 * s);
-    const float hb = 50 * s;   // (a tan title strip, as the banner, its title in dark ink)
-    c.d->AddRectFilledMultiColor(p, ImVec2(q.x, p.y + hb), ui::kBannerTop, ui::kBannerTop, ui::kBanner, ui::kBanner);
-    c.d->AddRectFilled(ImVec2(p.x, p.y + hb - 3 * s), ImVec2(q.x, p.y + hb), ui::kBannerEdge);
+    ui::box(c, p, q);
+    const float hb = 50 * s;
+    c.d->AddLine(p + ImVec2(24 * s, hb), ImVec2(q.x - 24 * s, p.y + hb), ui::kBannerEdge);
     ui::text_mid_centre(c, c.f.heading, 23 * s, (p.x + q.x) * 0.5f, p.y + hb * 0.5f, ui::kBannerInk, "Restart Needed");
     const std::string ask = "Restart to apply " + restart_list(" and ") + "?";
     ui::para(c, c.f.body, 19 * s, ImVec2(p.x + 28 * s, p.y + 64 * s), ui::kInk, ask.c_str(), W - 56 * s);
@@ -2539,10 +2553,17 @@ float menu_ox = 0;   // (the menu's column's left edge in the window: more than 
 /// middle (a window of 16:9 or narrower: the whole of it). The pages draw from 0 as on 16:9; their vertices and clip
 /// rectangles are moved over after, and menu_tick moves the mouse back by menu_ox before it tests the hits
 void draw_menu(ui::Ctx& c) {
-    c.d->AddRectFilled(ImVec2(0, 0), ImVec2(c.w, c.h), ui::rgba(5, 7, 12, ui::kDimAlpha));   // (the game behind, dimmed)
     ui::Ctx k = c;
     k.w = std::min(c.w, std::floor(c.h * 16.0f / 9.0f + 0.5f));
+    k.s = std::min(c.s, k.w / 430.0f);
+    k.safe = std::min(c.safe, k.w * 0.05f);
     menu_ox = std::floor((c.w - k.w) * 0.5f);
+    if (k.w < c.w) {
+        const ImU32 dim = ui::rgba(5, 10, 11, ui::kDimAlpha);
+        c.d->AddRectFilled(ImVec2(0, 0), ImVec2(menu_ox, c.h), dim);
+        c.d->AddRectFilled(ImVec2(menu_ox + k.w, 0), ImVec2(c.w, c.h), dim);
+    }
+    c.d->AddRectFilled(ImVec2(menu_ox, 0), ImVec2(menu_ox + k.w, k.h), ui::kGround);
     const int vtx0 = c.d->VtxBuffer.Size, cmd0 = c.d->CmdBuffer.Size;
     hits.clear(0, 0, k.w, k.h);
     if (page == 5) draw_ask(k);

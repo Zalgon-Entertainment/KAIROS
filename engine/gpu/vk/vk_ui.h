@@ -1,4 +1,4 @@
-// KAIROS's settings and status overlays use graphite panels and a cool highlight for the selected control.
+// The KAIROS settings use petrol surfaces, warm ivory type and a brass focus accent.
 // Sizes are points of a 720-line window times unit(). The layout supports mouse, keyboard and controllers.
 #pragma once
 
@@ -20,13 +20,14 @@ inline ImU32 alpha(ImU32 c, float k) {
 }
 
 // ---- the palette ----
-constexpr ImU32 kInk = rgba(232, 236, 247), kInkBright = rgba(249, 250, 255), kSoft = rgba(183, 193, 214), kDim = rgba(150, 160, 181),
-                kGold = rgba(170, 186, 233), kGoldHi = rgba(196, 209, 250), kGoldInk = rgba(22, 27, 45), kAccent = rgba(170, 188, 239),
-                kEdge = rgba(76, 86, 111, 170), kCellDark = rgba(18, 22, 32, 250), kCellName = rgba(28, 33, 47, 250),
-                kCellNameSel = rgba(44, 53, 78, 253), kBronze = rgba(50, 59, 83), kColumn = rgba(19, 23, 34, 236),
-                kBannerTop = rgba(13, 16, 25, 250), kBanner = rgba(13, 16, 25, 250), kBannerInk = rgba(207, 215, 234),
-                kBannerEdge = rgba(58, 68, 92), kTabInset = rgba(40, 48, 72, 254), kBox = rgba(24, 29, 42, 252),
-                kBoxEdge = rgba(76, 87, 115, 220), kBar = rgba(12, 15, 23, 246), kListen = rgba(59, 76, 128);
+constexpr ImU32 kGround = rgba(13, 21, 22, 247), kInk = rgba(236, 232, 221), kInkBright = rgba(248, 243, 230),
+                kSoft = rgba(188, 198, 187), kDim = rgba(153, 170, 163), kGold = rgba(182, 149, 98),
+                kGoldHi = rgba(219, 188, 132), kGoldInk = rgba(28, 27, 20), kAccent = rgba(113, 159, 152),
+                kEdge = rgba(48, 69, 68, 190), kCellDark = rgba(15, 25, 26), kCellName = rgba(25, 39, 40),
+                kCellNameSel = rgba(36, 61, 61), kBronze = rgba(40, 67, 65), kColumn = rgba(19, 31, 32),
+                kBanner = rgba(17, 26, 27), kBannerInk = kInk,
+                kBannerEdge = rgba(45, 65, 65), kTabInset = rgba(33, 55, 55), kBox = rgba(22, 35, 36),
+                kBoxEdge = rgba(51, 74, 73), kBar = rgba(14, 23, 24), kListen = rgba(43, 76, 74);
 constexpr int kDimAlpha = 185;   // (the game behind the menu)
 
 /// The unit: pixels per point. By the window's height and the Menu size (0 Auto, 1 Small, 2 Medium, 3 Large; Auto is Large
@@ -94,15 +95,6 @@ inline void spaced(Ctx& c, ImFont* font, float px, ImVec2 p, ImU32 col, const ch
         x += size_of(font, px, one).x + gap;
     }
 }
-/// A soft shadow under a rectangle: layers growing outwards, fading
-inline void shadow(Ctx& c, ImVec2 a, ImVec2 b, float spread, float strength, float dy) {
-    const int n = 16;
-    for (int i = n; i >= 1; i--) {
-        const float k = (float)i / n, e = spread * k;
-        c.d->AddRectFilled(a - ImVec2(e, e) + ImVec2(0, dy), b + ImVec2(e, e) + ImVec2(0, dy),
-                           rgba(0, 0, 0, (int)(255 * strength * (1 - k) * (1 - k) / 3.5f)), e);
-    }
-}
 inline void triangle(Ctx& c, ImVec2 m, float size, int dir, ImU32 col) {   // (dir: 0 left, 1 right, 2 up, 3 down)
     const float a = size * 0.5f, b = size * 0.42f;
     switch (dir) {
@@ -132,9 +124,9 @@ inline void flourish(Ctx& c, float x0, float x1, float y, ImU32 col) {
 /// The selection outline, drawn once even when several surfaces are visible.
 inline void glow(Ctx& c, ImVec2 a0, ImVec2 b0) {
     const float s = c.s;
-    c.d->AddRect(a0, b0, kAccent, 2 * s, std::max(1.0f, 1.4f * s));
+    c.d->AddRect(a0, b0, kGold, 5 * s, std::max(1.0f, s));
 }
-inline void gold(Ctx& c, ImVec2 a0, ImVec2 b0) { c.d->AddRectFilled(a0, b0, kGoldHi); }
+inline void gold(Ctx& c, ImVec2 a0, ImVec2 b0) { c.d->AddRectFilled(a0, b0, kGoldHi, 4 * c.s); }
 
 // ---- the button prompts: the keys, or a controller's buttons by position (any layout: the dot lit) ----
 enum Glyph { kUpDown, kLeftRight, kTabs, kConfirm, kBack, kKey };
@@ -146,7 +138,7 @@ struct Prompt {
 /// One glyph at p (its top left; the line px + 10 points high); its width. draw false: measured only
 inline float glyph(Ctx& c, float px, ImVec2 p, const Prompt& pr, bool draw) {
     const float s = c.s, hh = px + 10 * s, my = p.y + hh * 0.5f, kpx = px * 0.84f;
-    const ImU32 cap = kInk, ink = rgba(40, 30, 20), dim = rgba(150, 140, 126);
+    const ImU32 cap = kTabInset, ink = kInk, dim = kAccent;
     auto key = [&](float x, const char* label) {   // (a key's cap, its label in it)
         const float w = label ? std::max(hh, size_of(c.f.strong, kpx, label).x + 14 * s) : hh;
         if (draw) {
@@ -226,11 +218,8 @@ inline float prompt_bar(Ctx& c, const Prompt* list, int n) {
     const float room = c.w - 2 * c.safe - 20 * s, full = prompts(c, ImVec2(0, 0), list, n, false);
     if (full > room) k.s = s * room / full;
     const float pw = prompts(k, ImVec2(0, 0), list, n, false);
-    const float x0 = std::max(0.0f, c.w - c.safe - pw - 34 * s);
-    if (x0 > 0) c.d->AddRectFilledMultiColor(ImVec2(std::max(0.0f, x0 - 80 * s), py - 12 * s), ImVec2(x0, c.h), alpha(kBar, 0), kBar, kBar,
-                                             alpha(kBar, 0));
-    c.d->AddRectFilled(ImVec2(x0, py - 12 * s), ImVec2(c.w, c.h), kBar);
-    c.d->AddLine(ImVec2(x0, py - 12 * s), ImVec2(c.w, py - 12 * s), alpha(kEdge, 0.8f), std::max(1.0f, s));
+    c.d->AddRectFilled(ImVec2(0, py - 12 * s), ImVec2(c.w, c.h), kBar);
+    c.d->AddLine(ImVec2(0, py - 12 * s), ImVec2(c.w, py - 12 * s), kBannerEdge, std::max(1.0f, s));
     const float kh = 17 * k.s + 10 * k.s;   // (smaller prompts: centred in the strip's height)
     prompts(k, ImVec2(c.w - c.safe - pw - 10 * s, py + (ph - kh) * 0.5f), list, n, true);
     return py - 12 * s;
@@ -241,18 +230,18 @@ inline void banner(Ctx& c, float hh) {
     c.d->AddRectFilled(ImVec2(0, 0), ImVec2(c.w, hh), kBanner);
     c.d->AddLine(ImVec2(0, hh - s), ImVec2(c.w, hh - s), kBannerEdge, std::max(1.0f, s));
 }
-/// A box (the help, the restart question): opaque, a fine edge, a soft shadow
+/// A box for help and confirmation with a single fine outline.
 inline void box(Ctx& c, ImVec2 a, ImVec2 b) {
-    shadow(c, a, b, 18 * c.s, 0.8f, 4 * c.s);
-    c.d->AddRectFilled(a, b, kBox);
-    c.d->AddRect(a, b, kBoxEdge, 0, 1.5f * c.s);
+    const float radius = 8 * c.s;
+    c.d->AddRectFilled(a, b, kBox, radius);
+    c.d->AddRect(a, b, kBoxEdge, radius, std::max(1.0f, c.s));
 }
 /// A button with the same focus treatment as the setting cells.
 inline void button(Ctx& c, ImVec2 a0, ImVec2 b0, const char* label, bool sel) {
     const float s = c.s;
     if (sel) gold(c, a0, b0);
-    else c.d->AddRectFilled(a0, b0, kCellName);
-    c.d->AddRect(a0, b0, kBannerEdge, 0, std::max(1.0f, s));
+    else c.d->AddRectFilled(a0, b0, kCellName, 4 * s);
+    c.d->AddRect(a0, b0, kBannerEdge, 4 * s, std::max(1.0f, s));
     ImFont* f = sel ? c.f.strong : c.f.body;
     text_mid_centre(c, f, 20 * s, (a0.x + b0.x) * 0.5f, (a0.y + b0.y) * 0.5f, sel ? kGoldInk : kInk, label);
     if (sel) glow(c, a0, b0);

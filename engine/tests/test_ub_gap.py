@@ -40,21 +40,26 @@ def main():
     fixture = f'''#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
+#include <vector>
 #define CHECK(x) do {{ if (!(x)) {{ std::fprintf(stderr, "FAIL:%d %s\\n", __LINE__, #x); std::exit(1); }} }} while (0)
+struct UbUpdate {{ uint64_t dst; std::vector<uint8_t> bytes; }};
 {fn}
 int main() {{
-    const uint64_t dst[] = {{100, 200}};
-    const uint64_t end[] = {{110, 210}};
+    const std::deque<UbUpdate> updates{{{{200, std::vector<uint8_t>(10)}}, {{100, std::vector<uint8_t>(10)}}}};
+    const auto first = updates.cbegin(), last = updates.cend();
     uint64_t lo = 1, hi = 1;
-    CHECK(ub_gap(dst, end, 2, 150, 4, &lo, &hi));
+    CHECK(ub_gap(first, last, 150, 4, &lo, &hi));
     CHECK(lo == 110 && hi == 200);
-    CHECK(ub_gap(dst, end, 2, 110, 90, &lo, &hi));
+    CHECK(ub_gap(first, last, 110, 90, &lo, &hi));
     CHECK(lo == 110 && hi == 200);
-    CHECK(!ub_gap(dst, end, 2, 108, 4, &lo, &hi));
-    CHECK(!ub_gap(dst, end, 2, 190, 20, &lo, &hi));
-    CHECK(ub_gap(dst, end, 0, 5, 5, &lo, &hi));
+    CHECK(!ub_gap(first, last, 108, 4, &lo, &hi));
+    CHECK(!ub_gap(first, last, 190, 20, &lo, &hi));
+    CHECK(ub_gap(first, first + 1, 108, 4, &lo, &hi));
+    CHECK(lo == 0 && hi == 200);
+    CHECK(ub_gap(last, last, 5, 5, &lo, &hi));
     CHECK(lo == 0 && hi == ~uint64_t{{0}});
-    CHECK(!ub_gap(dst, end, 2, ~uint64_t{{0}} - 2, 8, &lo, &hi));
+    CHECK(!ub_gap(first, last, ~uint64_t{{0}} - 2, 8, &lo, &hi));
     std::printf("PASS: a miss remembers the gap until the next update\\n");
 }}
 '''
