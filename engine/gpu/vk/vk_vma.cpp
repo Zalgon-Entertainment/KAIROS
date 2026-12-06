@@ -8,6 +8,7 @@
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #include "vk_internal.h"
 #include "vk_ledger.h"
+#include "vk_menu.h"
 #include "vram_allowance.h"
 #include <vk_mem_alloc.h>
 #include <algorithm>
@@ -657,6 +658,20 @@ bool create_buffer_cached(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buf
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
     ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    if (mem_kind_tag == MemKind::BcCache && dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+        const uint64_t vram = device_vram_bytes();
+        if (vram && vram <= (6ull << 30)) {
+            uint32_t types = 0;
+            for (uint32_t i = 0; i < dev.memory.memoryTypeCount; ++i) {
+                const auto& type = dev.memory.memoryTypes[i];
+                if (!(dev.memory.memoryHeaps[type.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+                    types |= 1u << i;
+            }
+            if (!types) return false;
+            ai.memoryTypeBits = types;    // BC retention on a small card never uses BAR or local VRAM.
+            ai.flags |= VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+        }
+    }
     if (dedicated) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // (its own memory object: no part of a 64 MB block left unused)
     VmaAllocationInfo info{};
     if (vmaCreateBuffer(vma, &bi, &ai, &buffer, &allocation, &info) != VK_SUCCESS) return false;

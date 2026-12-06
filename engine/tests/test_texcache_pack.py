@@ -25,7 +25,7 @@ def check_source():
         (tex, "static const uint64_t v = [] {"),             # (bcd_encoder: the SPIR-V folded once)
         (tex, "bcdisk::wants(disk_key, (uint32_t)entry_bytes)"),
         (tex, "if (to_disk) bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);"),
-        (tex, "if (it->last_value > completed || (it->pin && it->pin->load() > 0)) { ++it; continue; }"),
+        (tex, "if (entry.last_value > completed || (entry.pin && entry.pin->load() > 0)) { ++i; continue; }"),
         (disk, "s.write_pending.load(std::memory_order_relaxed) + size > (int64_t)s.write_cap"),
         (disk, "THREAD_MODE_BACKGROUND_BEGIN"),
         (disk, "texcache::header_ok(h, s.encoder)"),
@@ -35,7 +35,7 @@ def check_source():
         (tex, "env >= 0 ? env == 1 :"),                        # (RX_VK_BC_DISK forces it either way)
         (tex, 'if (const char* e = getenv("RX_VK_BC_LAYERS")) return'),   # (MESH1: the switch decides over the rule)
         (tex, "texcache::bc_layers_for(device_vram_bytes(),"),
-        (tex, "texcache::bc_cache_mb_for(dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, dev.mesh_shader,"),
+        (tex, "texcache::bc_cache_mb_for(dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,"),
         (tex, 'getenv("RX_VK_BC_CACHE_MB")'),
     ]
     for src, needle in need:

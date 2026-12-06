@@ -88,12 +88,12 @@ class AstcBatchTests(unittest.TestCase):
         self.assertTrue(dec < bars[0] < enc < bars[1] < cpy < bars[2], "a stage reads what the one before writes, unordered")
 
     def test_bc_cache(self):
-        cap = block(self.tex, "uint64_t bcc_cap() {")
+        cap = block(self.tex, "uint64_t bcc_configured_cap() {")
         # (MESH1: the default is texcache_pack.h's bc_cache_mb_for, 1024 MB but 512 on integrated GPUs without mesh shaders under
         # 16 GB of RAM: its numbers are tested in test_texcache_pack)
-        self.assertIn(": def) << 20;", cap, "the BC cache's default is not the rule's")
+        self.assertIn("return bc_ram_cache::configured_bytes(def << 20, ram, bcc_adaptive());", cap)
         self.assertIn("texcache::bc_cache_mb_for(", cap, "the BC cache's default is not bc_cache_mb_for")
-        self.assertIn("std::max(0, atoi(", cap, "RX_VK_BC_CACHE_MB=0 does not turn it off")
+        self.assertIn("std::max(0, atoi(value)) << 20;", cap, "RX_VK_BC_CACHE_MB=0 does not turn it off")
         u = self.upload
         gate = u[u.index("const bool cache_this ="):u.index(";", u.index("const bool cache_this ="))]
         for need in ("bcc_cap()", "astc_batch_on()", "all", "tex.bc", "!tex.bc_resized", "bc_mode(tex.format) != 3"):
@@ -103,7 +103,7 @@ class AstcBatchTests(unittest.TestCase):
                      "pc.from", "sizeof pc.pc", "bcc_bytes_hash(h, guest_bytes(tex.gpu + at, n, hs), n)"):
             self.assertIn(need, key, "the cache key leaves out " + need)
         self.assertLess(u.index("if (hit.buf) {"), u.index("const Staging s = staging("), "a hit still stages and decodes")
-        self.assertIn("it->second.bytes == bcc_size(tex, pieces)", u)
+        self.assertIn("entry.bytes == bcc_size(tex, pieces) && entry.made_value <= completed_value", u)
         self.assertIn("if ((cache_key || disk_key) && !alpha && !pieces.empty())", u,
                       "only completed uploads without a BC1 alpha mismatch may enter the cache")
         self.assertIn("bcc_begin_write(cache_key, disk_key, bcc_size(tex, pieces));", u)
@@ -111,7 +111,7 @@ class AstcBatchTests(unittest.TestCase):
                          "both scratch paths must publish entries through the same completion rule")
         self.assertIn("vkCmdCopyBuffer(cmd, bc_out, store->buf, 1, &bcp);", self.batch)
         free = block(self.tex, "void bcc_free_done(uint64_t completed) {")
-        self.assertIn("if (it->last_value > completed || (it->pin && it->pin->load() > 0)) { ++it; continue; }", free)
+        self.assertIn("if (entry.last_value > completed || (entry.pin && entry.pin->load() > 0)) { ++i; continue; }", free)
         self.assertIn("bcc_free_done(completed);", block(self.tex, "void texture_frame(uint64_t completed) {"))
 
     def test_one_layer_cache_copies_the_encoded_blocks(self):

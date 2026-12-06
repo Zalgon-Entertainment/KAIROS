@@ -59,6 +59,7 @@
 #include "host_shaders/bc_encoder_comp_spv.h"
 #include "shaders/astc_bc_encode_comp_spv.h"
 #include "bc_levels.h"
+#include "bc_ram_cache.h"
 #include "vk_bc_disk.h"   // (TEXCACHE: the BC blocks on disk between sessions)
 #include "bc_disk_sync.h"   // (JOBS1: RX_VK_BC_DISK_SYNC's rule)
 #include "vk_paths.h"
@@ -1407,14 +1408,7 @@ struct BcCacheEntry;
 void astc_bc_batched(VkCommandBuffer cmd, Texture& tex, const std::vector<AstcPiece>& pieces, uint64_t staged, const Staging& s,
                      BcCacheEntry* store);
 
-// ---- (TICK-051) RX_VK_BC_CACHE_MB=<MB> (1024 by default; 0: off): the BC blocks of transcoded ASTC textures kept in system memory, by their ASTC bytes ----
-// The textures over the budget are evicted once unused for 60 frames, and walking brings them back: 82% of the Market walk's
-// ASTC transcodes were of storage transcoded before, 1.2-1.8 ms of GPU each on an RTX 3050. A transcode (batched path) also
-// copies its blocks into a buffer in system memory (host-cached, not VRAM), kept under the key of the texture's shape and a hash
-// of the ASTC bytes it read; a texture made again whose bytes hash the same has the blocks copied into its image from there,
-// with no decode and no encode. The same blocks: the key holds everything the decoder and encoder read (the bytes, the pieces'
-// constants and sizes, the format). Least recently used entries go past the cap. It needs the batched path (RX_VK_ASTC_BATCH).
-// Its cost: up to the cap of system memory (the Market walk filled ~900 MB)
+// Keep completed BC blocks in system memory, keyed by the original ASTC content and decoding parameters.
 struct BcCacheEntry {
     VkBuffer buf = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
@@ -1425,20 +1419,37 @@ struct BcCacheEntry {
                                // earlier segment of the same submission would copy blocks not yet written)
     void* mapped = nullptr;                    // (TEXCACHE: its blocks on the CPU, for the disk writer)
     std::shared_ptr<std::atomic<int>> pin;     // (TEXCACHE: not freed while the disk writer still reads it)
+    bool ram_reserved = false;
 };
 std::mutex bcc_mu;
-std::unordered_map<uint64_t, BcCacheEntry> bcc;   // (bcc_mu)
-std::vector<BcCacheEntry> bcc_dead;               // (bcc_mu; freed once the GPU is done with them)
-uint64_t bcc_bytes = 0, bcc_tick = 0;
+bc_ram_cache::Lru<BcCacheEntry> bcc;             // (bcc_mu)
+std::vector<BcCacheEntry> bcc_dead;              // (bcc_mu; freed once the GPU and disk writer are done)
 std::atomic<int64_t> st_bcc_hits{0}, st_bcc_stores{0}, st_bcc_hit_bytes{0};
-uint64_t bcc_cap() {
-    // (MESH1: 512 on an integrated GPU without mesh shaders with less than 16 GB of RAM, texcache_pack.h bc_cache_mb_for)
-    static const uint64_t v = [] {
-        const int def = (int)texcache::bc_cache_mb_for(dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, dev.mesh_shader,
-                                                       system_ram_bytes());
-        return (uint64_t)(getenv("RX_VK_BC_CACHE_MB") ? std::max(0, atoi(getenv("RX_VK_BC_CACHE_MB"))) : def) << 20;
+std::atomic<uint64_t> bcc_pressure_cap{bc_ram_cache::kGiB};
+
+bool bcc_adaptive() {
+    static const bool active = [] {
+        const uint64_t vram = device_vram_bytes();
+        return dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && vram && vram <= 6 * bc_ram_cache::kGiB;
     }();
-    return v;
+    return active;
+}
+
+uint64_t bcc_configured_cap() {
+    static const uint64_t cap = [] {
+        if (const char* value = getenv("RX_VK_BC_CACHE_MB"))
+            return (uint64_t)std::max(0, atoi(value)) << 20;
+        const uint64_t ram = system_ram_bytes();
+        const uint64_t def = texcache::bc_cache_mb_for(dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+                                                      dev.mesh_shader, ram);
+        return bc_ram_cache::configured_bytes(def << 20, ram, bcc_adaptive());
+    }();
+    return cap;
+}
+
+uint64_t bcc_cap() {
+    const uint64_t configured = bcc_configured_cap();
+    return bcc_adaptive() ? std::min(configured, bcc_pressure_cap.load(std::memory_order_relaxed)) : configured;
 }
 // (HeyListen, 2026-11-14) RX_VK_BC_CACHE_LAZY=1 (the default on cards the driver allows more than 9.5 GB of; 0: every
 // transcode stored, as before): blocks are stored only once
@@ -1491,35 +1502,29 @@ std::vector<VkBufferImageCopy> bcc_regions(const Texture& tex, const std::vector
     }
     return regions;
 }
-/// Entries past the cap go, least recently used first (bcc_mu held)
-void bcc_trim_locked() {
-    while (bcc_bytes > bcc_cap() && !bcc.empty()) {
-        auto old = bcc.begin();
-        for (auto it = bcc.begin(); it != bcc.end(); ++it)
-            if (it->second.tick < old->second.tick) old = it;
-        bcc_bytes -= old->second.bytes;
-        bcc_dead.push_back(old->second);
-        bcc.erase(old);
-    }
-}
+void bcc_retire(const BcCacheEntry& entry) { bcc_dead.push_back(entry); }   // (bcc_mu held)
 int64_t bcc_now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-// (FOOT2) RX_VK_BC_CACHE_IDLE_S=<seconds> (0: off, the default): an entry not served for that long goes, so that the cache holds what
-// the zone in play uses and not every zone's textures of the session (1 GB of host-cached RAM in the end, 28 blocks of 64 MB). FOOT2's
-// ten-minute tour at 120 s: 50 MB saved for 6.8 GB more copied back from the transcoder (the tour comes back to its zones)
+
+void bcc_sample_pressure() {
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    if (!GlobalMemoryStatusEx(&m)) return;
+    std::lock_guard lk(bcc_mu);
+    const uint64_t previous = bcc_cap();
+    const uint64_t next = bc_ram_cache::pressure_cap(bcc_configured_cap(), bcc.bytes(), m.ullAvailPhys, m.ullAvailPageFile,
+        4 * bc_ram_cache::kGiB, std::max(3 * bc_ram_cache::kGiB, commit_reserve()), previous);
+    bcc_pressure_cap.store(next, std::memory_order_relaxed);
+    bcc.trim(next, bcc_retire);
+}
+
 void bcc_trim_idle() {
     static const int64_t idle = (getenv("RX_VK_BC_CACHE_IDLE_S") ? std::max(0, atoi(getenv("RX_VK_BC_CACHE_IDLE_S"))) : 0) * 1000000000LL;
     if (!idle) return;
     const int64_t now = bcc_now_ns();
     std::lock_guard lk(bcc_mu);
-    int n = 0;
-    for (auto it = bcc.begin(); it != bcc.end();) {
-        if (now - it->second.used_ns <= idle) { ++it; continue; }
-        bcc_bytes -= it->second.bytes;
-        bcc_dead.push_back(it->second);
-        it = bcc.erase(it);
-        n++;
-    }
-    if (n) logf("vk: BC cache: %d entries not served for %lld s let go, %zu left, %llu MB", n, (long long)(idle / 1000000000LL), bcc.size(), (unsigned long long)(bcc_bytes >> 20));
+    const size_t expired = bcc.expire(now - idle, bcc_retire);
+    if (expired) logf("vk: BC cache: %zu entries not served for %lld s let go, %zu left, %llu MB", expired,
+                      (long long)(idle / 1000000000LL), bcc.size(), (unsigned long long)(bcc.bytes() >> 20));
 }
 // ---- (TEXCACHE) the BC disk cache's side here (vk_bc_disk.h): the pool its reads ahead land in, the transcodes waiting to be written ----
 // perf/bc7c ran 78 fps against 112 with its disk cache on (any arm, cold or warm) on the RTX 5070. What it did that this does not:
@@ -1766,11 +1771,25 @@ void bcc_free_done(uint64_t completed) {
             for (BcCacheEntry& e : old) bcc_dead.push_back(e);
         }
     }
-    std::lock_guard lk(bcc_mu);
-    for (auto it = bcc_dead.begin(); it != bcc_dead.end();) {
-        if (it->last_value > completed || (it->pin && it->pin->load() > 0)) { ++it; continue; }
-        destroy_buffer(it->buf, it->alloc);
-        it = bcc_dead.erase(it);
+    std::vector<BcCacheEntry> retired;
+    {
+        std::lock_guard lk(bcc_mu);
+        for (size_t i = 0; i < bcc_dead.size();) {
+            auto& entry = bcc_dead[i];
+            if (entry.last_value > completed || (entry.pin && entry.pin->load() > 0)) { ++i; continue; }
+            retired.push_back(std::move(entry));
+            if (i + 1 != bcc_dead.size()) entry = std::move(bcc_dead.back());
+            bcc_dead.pop_back();
+        }
+    }
+    uint64_t released = 0;
+    for (const auto& entry : retired) {
+        destroy_buffer(entry.buf, entry.alloc);
+        if (entry.ram_reserved) released += entry.bytes;
+    }
+    if (released) {
+        std::lock_guard lk(bcc_mu);
+        bcc.release(released);
     }
 }
 
@@ -1778,9 +1797,13 @@ void bcc_free_done(uint64_t completed) {
 BcCacheEntry bcc_begin_write(uint64_t cache_key, uint64_t disk_key, uint64_t entry_bytes) {
     if (!entry_bytes) return {};
     const bool to_disk = disk_key && entry_bytes <= UINT32_MAX && bcdisk::wants(disk_key, (uint32_t)entry_bytes);
-    if (!cache_key && !to_disk) return {};
     BcCacheEntry entry;
     entry.bytes = entry_bytes;
+    if (cache_key) {
+        std::lock_guard lk(bcc_mu);
+        entry.ram_reserved = bcc.reserve(entry_bytes, bcc_cap());
+    }
+    if (!entry.ram_reserved && !to_disk) return {};
     MemKindScope mem_kind_(MemKind::BcCache);
     if (create_buffer_cached(entry.bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                              entry.buf, entry.alloc, to_disk ? &entry.mapped : nullptr)) {
@@ -1788,6 +1811,10 @@ BcCacheEntry bcc_begin_write(uint64_t cache_key, uint64_t disk_key, uint64_t ent
         return entry;
     }
     if (to_disk) bcdisk::unreserve(disk_key, (uint32_t)entry_bytes);
+    if (entry.ram_reserved) {
+        std::lock_guard lk(bcc_mu);
+        bcc.release(entry_bytes);
+    }
     return {};
 }
 
@@ -1798,12 +1825,12 @@ void bcc_end_write(uint64_t cache_key, uint64_t disk_key, BcCacheEntry& entry) {
     bool kept = false;
     {
         std::lock_guard lk(bcc_mu);
-        entry.tick = ++bcc_tick, entry.used_ns = bcc_now_ns();
-        if (cache_key && bcc.emplace(cache_key, entry).second) {
+        entry.used_ns = bcc_now_ns();
+        const uint64_t cap = bcc_cap();
+        if (entry.ram_reserved && bcc.insert(cache_key, entry, cap)) {
             kept = true;
-            bcc_bytes += entry.bytes;
             st_bcc_stores.fetch_add(1, std::memory_order_relaxed);
-            bcc_trim_locked();
+            bcc.trim(cap, bcc_retire);
         }
         if (!kept && !to_disk) bcc_dead.push_back(entry);
     }
@@ -1896,11 +1923,13 @@ bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {
             cache_key = 0;
         } else {
             std::lock_guard lk(bcc_mu);
-            auto it = bcc.find(cache_key);
-            if (it != bcc.end() && it->second.bytes == bcc_size(tex, pieces) && it->second.made_value <= completed_value) {
-                it->second.tick = ++bcc_tick, it->second.used_ns = bcc_now_ns();
-                it->second.last_value = std::max(it->second.last_value, rec_value);
-                hit = it->second;
+            const auto ready = [&](const BcCacheEntry& entry) {
+                return entry.bytes == bcc_size(tex, pieces) && entry.made_value <= completed_value;
+            };
+            if (BcCacheEntry* entry = bcc.use(cache_key, ready)) {
+                entry->used_ns = bcc_now_ns();
+                entry->last_value = std::max(entry->last_value, rec_value);
+                hit = *entry;
             } else {   // (a transcode follows: of bytes transcoded before, or not)
                 if (bcc_seen.size() >= 262144) bcc_seen.clear();
                 const bool again = !bcc_seen.insert(cache_key).second;
@@ -6106,7 +6135,7 @@ void texture_ledger_snapshot(LedgerSnap& s) {
     }
     {
         std::lock_guard lk(bcc_mu);
-        s.bcc_bytes = bcc_bytes, s.bcc_entries = bcc.size();
+        s.bcc_bytes = bcc.bytes(), s.bcc_entries = bcc.size();
     }
     texture_stats(&s.uploads, &s.astc_gpu, &s.bytes_uploaded);
 }
@@ -6339,7 +6368,8 @@ bool finalized_obsolete(const Texture& t) {
 void texture_frame(uint64_t completed) {
     ledger_frame();   // (RX_VK_LEDGER)
     upload_frame_report();
-    if (bcc_cap() || bcd_on()) {   // (TICK-051: the BC cache's entries let go, and every 600 frames what it did)
+    if (bcc_configured_cap() || bcd_on()) {   // Keep collecting even while the effective RAM budget is zero.
+        if (bcc_adaptive() && frame_no % 60 == 0) bcc_sample_pressure();
         bcc_free_done(completed);
         if (frame_no % 300 == 150) bcc_trim_idle();
         if (bcd_on() && frame_no % 15 == 0 && host && host->perf_info) {   // (TEXCACHE: the map now, for the maps' lists)
@@ -6393,11 +6423,13 @@ void texture_frame(uint64_t completed) {
         if (frame_no % 600 == 0) {
             std::lock_guard lk(bcc_mu);
             logf("vk: BC cache (RX_VK_BC_CACHE_MB): %zu entries, %llu MB; %lld textures from it (%llu MB copied), %lld stored, so far; "
-                 "transcodes of bytes transcoded before %lld; not stored %lld (RX_VK_BC_CACHE_LAZY %d, storing all: %s)",
-                 bcc.size(), (unsigned long long)(bcc_bytes >> 20), (long long)st_bcc_hits.load(),
+                 "transcodes of bytes transcoded before %lld; not stored %lld (RX_VK_BC_CACHE_LAZY %d, storing all: %s); "
+                 "%llu MB effective cap, %llu MB charged",
+                 bcc.size(), (unsigned long long)(bcc.bytes() >> 20), (long long)st_bcc_hits.load(),
                  (unsigned long long)(st_bcc_hit_bytes.load() >> 20), (long long)st_bcc_stores.load(),
                  (long long)st_bcc_again.load(), (long long)st_bcc_skipped.load(), bcc_lazy() ? 1 : 0,
-                 !bcc_lazy() || bcc_evicting.load() ? "yes" : "no");
+                 !bcc_lazy() || bcc_evicting.load() ? "yes" : "no", (unsigned long long)(bcc_cap() >> 20),
+                 (unsigned long long)(bcc.charged() >> 20));
         }
     }
     frame_upload_ns.store(0, std::memory_order_relaxed);

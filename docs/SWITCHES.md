@@ -6895,7 +6895,13 @@ The ASTC staging past the storage's end is left as an earlier upload had it. By 
 
 #### `RX_VK_BC_CACHE_MB` - developer
 
-(TICK-051) RX_VK_BC_CACHE_MB=<MB> (1024 by default; 0: off): the BC blocks of transcoded ASTC textures kept in system memory, by their ASTC bytes ---- The textures over the budget are evicted once unused for 60 frames, and walking brings them back: 82% of the Market walk's ASTC transcodes were of storage transcoded before, 1.2-1.8 ms of GPU each on an RTX 3050. A transcode (batched path) also copies its blocks into a buffer in system memory (host-cached, not VRAM), kept under the key of the texture's shape and a hash of the ASTC bytes it read; a texture made again whose bytes hash the same has the blocks copied into its image from there, with no decode and no encode.
+Maximum RAM BC texture cache capacity in MiB. Zero disables RAM retention. The cache keeps completed BC1/BC7
+blocks for whole ASTC uploads on the small and batched scratch paths. Reusing the blocks skips the decode and encode.
+On discrete GPUs with at most 6 GiB of VRAM, the automatic ceiling is the higher of the legacy 1 GiB default and
+one eighth of installed RAM, up to 8 GiB. Allocation is on demand. The effective limit responds to available physical
+memory and commit headroom. It can fall below an explicit maximum. Vulkan buffers for the BC cache use system heaps
+on these GPUs. The cache retires the least recently used entries and keeps still-referenced RAM entries charged until
+their GPU and disk use is complete. Other GPUs keep their existing default ceiling.
 
 **Values:** a whole number. **Default:** the engine's own value.
 
