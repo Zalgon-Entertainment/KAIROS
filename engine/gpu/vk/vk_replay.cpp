@@ -2123,15 +2123,23 @@ bool ub_gap(std::deque<UbUpdate>::const_iterator first, std::deque<UbUpdate>::co
     return true;
 }
 struct UbGapCache {
-    uint64_t epoch = 0, lo = 0, hi = 0;
-    size_t first = 0, lim = 0;
-    bool on = false;
+    struct Entry {
+        uint64_t epoch = 0, lo = 0, hi = 0;
+        size_t first = 0, lim = 0;
+        bool covers(uint64_t generation, size_t begin, size_t limit, uint64_t addr, uint64_t stop) const {
+            return addr >= lo && stop <= hi && epoch == generation && first == begin && lim == limit;
+        }
+    };
+    Entry recent, previous;
 };
 thread_local UbGapCache ub_gap_cache;
 bool ub_gap_holds(uint64_t addr, uint64_t n, size_t first, size_t lim) {
-    return n && ub_gap_cache.on && ub_gap_cache.epoch == ub_list_epoch.load(std::memory_order_relaxed) &&
-           ub_gap_cache.first == first && ub_gap_cache.lim == lim && addr >= ub_gap_cache.lo &&
-           addr + n >= addr && addr + n <= ub_gap_cache.hi;
+    const uint64_t stop = addr + n;
+    if (!n || stop < addr || first > lim) return false;
+    if (first == lim) return true;
+    const UbGapCache& cache = ub_gap_cache;
+    const uint64_t epoch = ub_list_epoch.load(std::memory_order_relaxed);
+    return cache.recent.covers(epoch, first, lim, addr, stop) || cache.previous.covers(epoch, first, lim, addr, stop);
 }
 bool ub_try_gap(size_t first, size_t lim, uint64_t addr, uint64_t n) {
     if (first > lim) return false;
@@ -2142,7 +2150,10 @@ bool ub_try_gap(size_t first, size_t lim, uint64_t addr, uint64_t n) {
     uint64_t lo = 0, hi = 0;
     if (!ub_gap(begin, begin + (lim - first), addr, n, &lo, &hi)) return false;
     if (ub_list_epoch.load(std::memory_order_relaxed) != epoch) return false;   // (the list changed: do not keep the gap)
-    ub_gap_cache = {epoch, lo, hi, first, lim, true};
+    // Alternate descriptor reads can land on either side of an inline update. Each range is valid only for its
+    // recording's span and update-list revision.
+    ub_gap_cache.previous = ub_gap_cache.recent;
+    ub_gap_cache.recent = {epoch, lo, hi, first, lim};
     return true;
 }
 // (a draw reads the same uniform words as the draw before it. The gap is what says later updates missed the word:

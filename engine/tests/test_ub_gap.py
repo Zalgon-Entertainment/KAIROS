@@ -27,6 +27,9 @@ def main():
     a = p.parse_args()
     source = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
     fn = block(source, "bool ub_gap(")
+    cache = block(source, "struct UbGapCache") + ";"
+    cached = block(source, "bool ub_gap_holds(")
+    remember = block(source, "bool ub_try_gap(")
     read = block(source, "bool ub_read(")
     holds = read.index("ub_gap_holds(")
     scan = read.index("for (size_t i = ub_base; i < lim; i++)")
@@ -40,11 +43,19 @@ def main():
     fixture = f'''#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 #include <deque>
 #include <vector>
 #define CHECK(x) do {{ if (!(x)) {{ std::fprintf(stderr, "FAIL:%d %s\\n", __LINE__, #x); std::exit(1); }} }} while (0)
 struct UbUpdate {{ uint64_t dst; std::vector<uint8_t> bytes; }};
 {fn}
+{cache}
+thread_local UbGapCache ub_gap_cache;
+std::atomic<uint64_t> ub_list_epoch{{1}};
+std::deque<UbUpdate> ub_updates;
+size_t ub_base = 0;
+{cached}
+{remember}
 int main() {{
     const std::deque<UbUpdate> updates{{{{200, std::vector<uint8_t>(10)}}, {{100, std::vector<uint8_t>(10)}}}};
     const auto first = updates.cbegin(), last = updates.cend();
@@ -60,6 +71,21 @@ int main() {{
     CHECK(ub_gap(last, last, 5, 5, &lo, &hi));
     CHECK(lo == 0 && hi == ~uint64_t{{0}});
     CHECK(!ub_gap(first, last, ~uint64_t{{0}} - 2, 8, &lo, &hi));
+    ub_updates = updates;
+    CHECK(!ub_gap_holds(150, 4, 0, 2));
+    CHECK(ub_try_gap(0, 2, 150, 4));
+    CHECK(ub_try_gap(0, 2, 30, 4));
+    CHECK(ub_gap_holds(150, 4, 0, 2) && ub_gap_holds(30, 4, 0, 2));
+    CHECK(!ub_gap_holds(108, 6, 0, 2) && !ub_try_gap(0, 2, 108, 6));
+    CHECK(!ub_gap_holds(150, 4, 1, 2) && !ub_gap_holds(150, 4, 0, 1));
+    CHECK(ub_try_gap(0, 1, 150, 4));
+    CHECK(ub_gap_holds(150, 4, 0, 1) && ub_gap_holds(30, 4, 0, 2));
+    CHECK(!ub_gap_holds(150, 4, 0, 2));
+    ub_list_epoch.fetch_add(1, std::memory_order_relaxed);
+    CHECK(!ub_gap_holds(150, 4, 0, 2) && !ub_gap_holds(30, 4, 0, 2));
+    CHECK(ub_try_gap(0, 2, 150, 4) && !ub_gap_holds(30, 4, 0, 2));
+    CHECK(ub_gap_holds(30, 4, 0, 0) && !ub_gap_holds(30, 0, 0, 0));
+    CHECK(!ub_gap_holds(~uint64_t{{0}} - 2, 8, 0, 0) && !ub_gap_holds(30, 4, 2, 1));
     std::printf("PASS: a miss remembers the gap until the next update\\n");
 }}
 '''
