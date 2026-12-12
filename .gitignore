@@ -42,6 +42,10 @@ user/
 saves/
 dumps/
 gamefile/
+prompts/
+logs/
+bug-reports/
+.hookshot_*
 hookshot_options.ini
 hookshot_env.txt
 language.txt
