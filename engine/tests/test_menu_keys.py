@@ -147,7 +147,8 @@ def main():
     # (the page links on the tabs: confirm opens them)
     need(tick, r"else if \(r\.cheat >= 0\) cheat_press\(r\.cheat, press, changed\)", "the debug tools' rows do not act on the Debug tab")
     need(tick, r"press\[7\] && is_motion_row\(r\)\) cur_tab = TAB_MOTION", "Motion does not open on confirm")
-    need(tick, r"press\[7\] && !r\.value && can_bind\(\)\) page = 1", "Controls does not open on confirm")
+    need(tick, r"press\[7\] && !r\.value && r\.tab != TAB_SETUP && can_bind\(\)\) page = 1",
+         "Controls must open on confirm while the Setup license notice stays informational")
     need(tick, r"press\[5\] && cur_tab == TAB_MOTION\) cur_tab = TAB_CONTROLS", "back does not leave the Motion page")
     # (a click on a link row is confirm)
     need(tick, r"else if \(!d\.value\) press\[7\] = true;", "a click on a page row does not open it")

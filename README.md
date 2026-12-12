@@ -55,7 +55,7 @@ These are historical A/B measurements of the hot-buffer mirror policy on a **Qua
 | Inside the Deku Tree, DLSS Quality | 29.8 | 34.4 | 17.4 | 17.9 |
 | Kakariko Village, DLSS Quality | 23.4 | 23.7 | 16.3 | 13.8 |
 
-The DLSS runs used 2048 × 1152 output at 67% scene resolution. The Kakariko result illustrates the variation in frame pacing across scenes. These short development runs do not establish sustained 60 FPS or performance for the final tagged source.
+The DLSS runs used 2048 × 1152 output at 67% scene resolution. The Kakariko result illustrates the variation in frame pacing across scenes. Sustained performance and the exact tagged build still need separate measurements.
 
 For project changes, see the [changelog](CHANGELOG.md). For architecture and testing, see the [development guide](engine/docs/development.md).
 
@@ -66,6 +66,8 @@ KAIROS is maintained by **ZALGON Entertainment**. This preview includes KAIROS m
 Contains code from HeyListen by Sacrappy (https://github.com/Sacrappy/HeyListen), licensed under the GNU GPL version 3 or later.
 
 HeyListen is based on **Hookshot** by NotRexed and the Hookshot contributors. KAIROS also carries inherited work from Longshot, Eden, suyu and the other contributors listed in the [full upstream credits](docs/UPSTREAM_CREDITS.md). Thanks to the maintainers of the compilers, Vulkan tools, fonts and controller libraries used by the port.
+
+**Sprint with L3** is based on Longshot work by llun, kendowashere and thegrandao.
 
 ```text
 Hookshot:  Copyright (C) 2026 NotRexed and the Hookshot contributors
