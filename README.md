@@ -69,6 +69,8 @@ HeyListen is based on **Hookshot** by NotRexed and the Hookshot contributors. KA
 
 **Sprint with L3** is based on Longshot work by llun, kendowashere and thegrandao.
 
+Controller icons use [Kenney Input Prompts](https://kenney.nl/assets/input-prompts), distributed under CC0.
+
 ```text
 Hookshot:  Copyright (C) 2026 NotRexed and the Hookshot contributors
 HeyListen: Copyright (C) 2026 Sacrappy and the HeyListen contributors
