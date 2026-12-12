@@ -1,0 +1,336 @@
+<Window x:Class="HookshotBuilder.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KAIROS Setup" Width="1010" Height="666" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" Background="Transparent" AllowDrop="True"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" FontFamily="{StaticResource Ui}">
+
+
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="64" ResizeBorderThickness="0" GlassFrameThickness="-1" CornerRadius="18" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+
+  <Grid x:Name="Root" Background="{StaticResource Page}">
+
+    <!-- ===================== the start: the hookshot in the middle ===================== -->
+    <Grid x:Name="Splash" RenderTransformOrigin="0.5,0.5" Panel.ZIndex="4">
+      <Grid.RenderTransform><ScaleTransform x:Name="SplashScale"/></Grid.RenderTransform>
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock Text="KAIROS" FontSize="42" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        <TextBlock Text="Contains code from HeyListen by Sacrappy (https://github.com/Sacrappy/HeyListen), licensed under the GNU GPL version 3 or later." FontSize="11" Foreground="{StaticResource InkSoft}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+        <TextBlock Text="Based on Hookshot by NotRexed and its contributors." FontSize="11" Foreground="{StaticResource InkSoft}" HorizontalAlignment="Center" Margin="0,3,0,8"/>
+        <TextBlock x:Name="SplashText" Text="Starting…" FontSize="13" Foreground="#A6FFFFFF" HorizontalAlignment="Center" Margin="0,6,0,0" MinHeight="20"/>
+        <Border Width="200" Height="3" CornerRadius="1.5" Background="#14FFFFFF" Margin="0,16,0,0" ClipToBounds="True">
+          <Border Width="80" HorizontalAlignment="Left" CornerRadius="1.5">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#00D9B982" Offset="0"/>
+                <GradientStop Color="#FFD9B982" Offset="0.5"/>
+                <GradientStop Color="#00D9B982" Offset="1"/>
+              </LinearGradientBrush>
+            </Border.Background>
+            <Border.RenderTransform><TranslateTransform x:Name="Sweep"/></Border.RenderTransform>
+          </Border>
+        </Border>
+      </StackPanel>
+    </Grid>
+
+    <!-- ===================== the installer ===================== -->
+    <Grid x:Name="Main" Opacity="0" IsHitTestVisible="False">
+      <Grid.RenderTransform><TranslateTransform x:Name="MainLift" Y="10"/></Grid.RenderTransform>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="64"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+
+      <!-- the head: the hookshot, and the steps (or the update's versions) -->
+      <StackPanel Orientation="Horizontal" Margin="28,0,0,0" VerticalAlignment="Center">
+        <Image Source="pack://application:,,,/Images/kairos.png" Width="30" Height="30" Margin="0,0,11,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+        <TextBlock Text="KAIROS" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <Border x:Name="VersionChip" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+          <TextBlock x:Name="VersionChipText" FontSize="12" Foreground="{StaticResource InkSoft}" VerticalAlignment="Center"/>
+        </Border>
+      </StackPanel>
+
+      <Border x:Name="StepPill" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0" Padding="4" Height="40">
+        <StackPanel x:Name="StepItems" Orientation="Horizontal"/>
+      </Border>
+      <ComboBox x:Name="SetupLanguage" Style="{StaticResource Choice}" Width="126" Height="32"
+              SelectionChanged="SetupLanguageChanged" AutomationProperties.Name="Setup language"
+              Visibility="{Binding ElementName=FilesPage, Path=Visibility}"
+              HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,93,0" WindowChrome.IsHitTestVisibleInChrome="True"/>
+
+      <Grid Grid.Row="1" Margin="40,16,40,26">
+
+        <!-- ===== 1: game files ===== -->
+        <Grid x:Name="FilesPage">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,18">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="26"/><ColumnDefinition Width="282"/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock x:Name="FilesTitle" Text="Set up KAIROS" FontSize="33" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="FilesSub" Style="{StaticResource Sub}" Text="Choose your own .nup and a destination. KAIROS builds the port here on this PC."/>
+                <TextBlock x:Name="FoundLabel" Style="{StaticResource Label}" Text="Source file"/>
+                <Border Style="{StaticResource Card}" Background="#181F1D">
+                  <ScrollViewer MaxHeight="108" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="DumpList"/>
+                  </ScrollViewer>
+                </Border>
+                <WrapPanel Margin="0,10,0,0">
+                  <Button x:Name="BrowseButton" Style="{StaticResource Quiet}" Content="Choose .nup" Click="BrowseNup"/>
+                  <TextBlock x:Name="DropNote" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="12,0,0,0" Text="Drag a file here"/>
+                </WrapPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="148"/></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock x:Name="InstallLabel" Style="{StaticResource Label}" Text="Install folder"/>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <TextBox x:Name="OutPath" Style="{StaticResource Path}" TextChanged="PathsChanged"
+                               FlowDirection="LeftToRight"
+                               AutomationProperties.LabeledBy="{Binding ElementName=InstallLabel}"/>
+                      <Button x:Name="ChangeButton" Grid.Column="1" Style="{StaticResource Quiet}" Margin="8,0,0,0" Content="Change" Click="BrowseOut"/>
+                    </Grid>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock x:Name="LanguageLabel" Style="{StaticResource Label}" Text="Game language"/>
+                    <ComboBox x:Name="LanguageBox" Style="{StaticResource Choice}" AutomationProperties.LabeledBy="{Binding ElementName=LanguageLabel}"
+                              SelectionChanged="LanguageChanged"/>
+                  </StackPanel>
+                </Grid>
+                <Expander x:Name="AdvancedSetup" Header="Build options" Foreground="{StaticResource InkSoft}" FontSize="13" Margin="0,18,0,0">
+                  <StackPanel Margin="18,12,0,0">
+                    <TextBlock x:Name="WorkNote" Style="{StaticResource Note}" FontSize="12"/>
+                    <WrapPanel Margin="0,5,0,0">
+                      <Button x:Name="WorkChange" Style="{StaticResource LinkButton}" Content="Change workspace" Click="BrowseWork"/>
+                      <Button x:Name="WorkReset" Style="{StaticResource LinkButton}" Margin="12,0,0,0" Content="Use automatic" Click="ResetWork"/>
+                    </WrapPanel>
+                    <Grid Margin="0,10,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="162"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock x:Name="WorkerLabel" Style="{StaticResource Label}" Margin="0,0,0,6" Text="Build workers"/>
+                        <ComboBox x:Name="WorkerBox" Style="{StaticResource Choice}" AutomationProperties.LabeledBy="{Binding ElementName=WorkerLabel}"/>
+                      </StackPanel>
+                      <CheckBox x:Name="PrepareTick" Grid.Column="1" Style="{StaticResource Tick}" Content="Prepare shaders during setup"
+                                IsChecked="True" Margin="15,21,0,0" VerticalAlignment="Center"/>
+                    </Grid>
+                    <CheckBox x:Name="DlssTick" Style="{StaticResource Tick}" IsChecked="False" Click="DlssChanged" Content="Include NVIDIA DLSS" Margin="0,14,0,0"/>
+                    <CheckBox x:Name="FsrTick" Style="{StaticResource Tick}" IsChecked="False" Click="FsrChanged" Content="Include AMD FSR 4" Margin="0,9,0,0"/>
+                    <TextBlock x:Name="LicenseNote" Style="{StaticResource Note}" FontSize="12" Margin="25,5,0,0"
+                               Text="Optional downloads. KAIROS asks for your consent before including either."/>
+                    <CheckBox x:Name="CodeModsTick" Style="{StaticResource Tick}" IsChecked="False" Click="CodeModsChanged" Content="Apply code patches from the mods folder" Margin="0,12,0,0"/>
+                    <WrapPanel Margin="25,5,0,0">
+                      <Button x:Name="ModsListButton" Style="{StaticResource LinkButton}" Content="View patches" Click="CodeModsList"/>
+                      <Button x:Name="OtherWays" Style="{StaticResource LinkButton}" Margin="14,0,0,0" Content="Use romfs / exefs folders" Click="BrowseFolders"/>
+                    </WrapPanel>
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+
+              <Border Grid.Column="2" Background="#171F1D" BorderBrush="#3B4943" BorderThickness="1" CornerRadius="4"
+                      Padding="18" VerticalAlignment="Top">
+                <StackPanel>
+                  <TextBlock x:Name="HardwareTitle" Text="This PC" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                  <TextBlock x:Name="HardwareGpu" Style="{StaticResource Note}" FontWeight="SemiBold" Foreground="{StaticResource Ink}"
+                             Text="Detecting hardware…" Margin="0,14,0,0"/>
+                  <TextBlock x:Name="HardwareVram" Style="{StaticResource Note}" FontSize="12" Margin="0,3,0,0"/>
+                  <Border Height="1" Background="#38504A" Margin="0,13,0,12"/>
+                  <TextBlock x:Name="HardwareCpu" Style="{StaticResource Note}" FontSize="12" FlowDirection="LeftToRight"/>
+                  <TextBlock x:Name="HardwareRam" Style="{StaticResource Note}" FontSize="12" Margin="0,5,0,0"/>
+                  <TextBlock x:Name="HardwareWorkers" Style="{StaticResource Note}" FontSize="12" Margin="0,5,0,0"/>
+                  <Border Height="1" Background="#38504A" Margin="0,13,0,12"/>
+                  <TextBlock x:Name="HardwareAdvice" Style="{StaticResource Note}" FontSize="12" Foreground="{StaticResource BrandInk}"/>
+                  <TextBlock x:Name="ToolsNote" Style="{StaticResource Note}" FontSize="12" Margin="0,10,0,0"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </ScrollViewer>
+
+          <Border Grid.Row="1" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,15,0,0">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                <TextBlock x:Name="SpaceText" Style="{StaticResource Note}" FontSize="12"/>
+                <TextBlock x:Name="AboutText" Style="{StaticResource Faint}" FontSize="11" Margin="0,5,0,0"/>
+              </StackPanel>
+              <Button x:Name="BuildButton" Grid.Column="1" Style="{StaticResource Primary}" Content="Build KAIROS" IsEnabled="False" Click="StartBuild">
+                <Button.ContentTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                  </DataTemplate>
+                </Button.ContentTemplate>
+              </Button>
+            </Grid>
+          </Border>
+        </Grid>
+
+        <!-- ===== 2: building (and the update) ===== -->
+        <Grid x:Name="BuildPage" Visibility="Collapsed">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid x:Name="RingBox" Width="120" Height="120" Margin="0,0,28,0">
+              <Ellipse Stroke="#14FFFFFF" StrokeThickness="10" Margin="0"/>
+              <Path x:Name="RingArc" Stroke="{StaticResource Brand}" StrokeThickness="10" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              <TextBlock x:Name="RingText" Text="0%" FontSize="24" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock x:Name="BuildTitle" Style="{StaticResource Heading}" Text="Building your game"/>
+              <TextBlock x:Name="BuildNote" Style="{StaticResource Sub}"/>
+              <ProgressBar x:Name="UpdateBar" Style="{StaticResource Bar}" Margin="0,18,0,0" Visibility="Collapsed"/>
+            </StackPanel>
+          </Grid>
+
+          <Grid Grid.Row="1" Margin="0,22,0,14">
+            <Border x:Name="StepCard" Style="{StaticResource Card}" Padding="18,6" VerticalAlignment="Top">
+              <StackPanel x:Name="StageList"/>
+            </Border>
+            <TextBox x:Name="Log" Visibility="Collapsed" IsReadOnly="True" BorderThickness="1"
+                     BorderBrush="{StaticResource GlassLine}" Background="#33000000" Foreground="{StaticResource InkSoft}"
+                     FontFamily="{StaticResource Mono}" FontSize="11" Padding="10" VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"/>
+          </Grid>
+
+          <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <ToggleButton x:Name="ShowLog" Style="{StaticResource Link}" VerticalAlignment="Center" Content="Show details"
+                          Checked="LogToggled" Unchecked="LogToggled"/>
+            <Button x:Name="CancelButton" Grid.Column="1" Style="{StaticResource Quiet}" Content="Cancel" Click="CancelBuild"/>
+          </Grid>
+        </Grid>
+
+        <!-- ===== 3: ready ===== -->
+        <StackPanel x:Name="ReadyPage" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Grid Width="84" Height="84" HorizontalAlignment="Center">
+            <Ellipse Fill="{StaticResource GoSoft}">
+              <Ellipse.Effect><DropShadowEffect Color="#5FB08A" BlurRadius="60" ShadowDepth="0" Opacity="0.55"/></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Margin="-10" Stroke="#125FB08A" StrokeThickness="10"/>
+            <Path Data="M0,12 L10,22 L28,2" Stroke="{StaticResource Go}" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+          <TextBlock x:Name="ReadyTitle" Style="{StaticResource Heading}" Text="Your game is ready" HorizontalAlignment="Center" Margin="0,24,0,0"/>
+          <TextBlock x:Name="ReadyNote" Style="{StaticResource Sub}" HorizontalAlignment="Center" TextAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,28,0,0">
+            <Button x:Name="PlayButton" Style="{StaticResource GoButton}" Click="Play">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M0,0 L11,7 L0,14 Z" Fill="{StaticResource GoInk}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBlock x:Name="PlayText" Text="Play" FontSize="16" FontWeight="Bold" Foreground="{StaticResource GoInk}"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="OpenButton" Style="{StaticResource Quiet}" Height="50" Margin="12,0,0,0" Content="Open folder" Click="OpenFolder"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0">
+            <CheckBox x:Name="DesktopTick" Style="{StaticResource Tick}" Content="Desktop shortcut" IsChecked="True" Click="ShortcutsChanged"/>
+            <CheckBox x:Name="StartTick" Style="{StaticResource Tick}" Content="Start menu entry" IsChecked="True" Margin="18,0,0,0" Click="ShortcutsChanged"/>
+          </StackPanel>
+          <!-- (HeyListen) saves to and from an emulator: Saves.cs, upstream's scripts/oot_saves.py -->
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
+            <Button Style="{StaticResource LinkButton}" Content="Import saves from an emulator" Click="ImportSavesDone"/>
+            <Button Style="{StaticResource LinkButton}" Content="Export saves" Margin="18,0,0,0" Click="ExportSavesDone"/>
+          </StackPanel>
+          <!-- what the builder keeps on this PC for quick updates (Storage.cs), and letting it go -->
+          <StackPanel x:Name="StorageRow" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,26,0,0" MaxWidth="560">
+            <TextBlock x:Name="StorageNote" Style="{StaticResource Note}" TextAlignment="Center" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+              <Button x:Name="FreeButton" Style="{StaticResource LinkButton}" Content="Free up space" Click="FreeSpace"/>
+              <Button Style="{StaticResource LinkButton}" Content="Show folder" Margin="18,0,0,0" Click="ShowStorage"/>
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+
+        <!-- ===== the launcher (HeyListen Launcher.exe in the game folder, started with launch and its folder) ===== -->
+        <StackPanel x:Name="LaunchPage" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Label}" Text="THE LEGEND OF ZELDA" HorizontalAlignment="Center"/>
+          <TextBlock Style="{StaticResource Heading}" Text="Ocarina of Time" HorizontalAlignment="Center" FontSize="34" Margin="0,4,0,0"/>
+          <TextBlock x:Name="LaunchVersion" Style="{StaticResource Sub}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0"/>
+          <TextBlock x:Name="LaunchStatus" FontSize="13" Foreground="{StaticResource InkSoft}" Text="Checking for updates…"
+                     HorizontalAlignment="Center" Margin="0,16,0,0"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,28,0,0">
+            <Button x:Name="LaunchUpdate" Style="{StaticResource Primary}" Height="50" Padding="26,0" Margin="0,0,12,0" Content="Update"
+                    Visibility="Collapsed" Click="LaunchUpdateClick"/>
+            <Button x:Name="LaunchPlay" Style="{StaticResource GoButton}" Click="LaunchPlayClick">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M0,0 L11,7 L0,14 Z" Fill="{StaticResource GoInk}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBlock Text="Play" FontSize="16" FontWeight="Bold" Foreground="{StaticResource GoInk}"/>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+          <Button x:Name="LaunchCodeMods" Style="{StaticResource LinkButton}" Foreground="{StaticResource InkSoft}" HorizontalAlignment="Center"
+                  Margin="0,12,0,0" Content="Mods: rebuild the game with code mods (exeFS)…" Click="LaunchCodeModsClick"/>
+          <Button x:Name="LaunchFolder" Style="{StaticResource LinkButton}" Foreground="{StaticResource InkFaint}" HorizontalAlignment="Center"
+                  Margin="0,22,0,0" Content="Open the game folder" Click="LaunchFolderClick"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+            <Button Style="{StaticResource LinkButton}" Foreground="{StaticResource InkFaint}" Content="Import saves from an emulator" Click="ImportSavesLaunch"/>
+            <Button Style="{StaticResource LinkButton}" Foreground="{StaticResource InkFaint}" Content="Export saves" Margin="18,0,0,0" Click="ExportSavesLaunch"/>
+          </StackPanel>
+        </StackPanel>
+
+        <!-- ===== when something goes wrong ===== -->
+        <Grid x:Name="ProblemPage" Visibility="Collapsed">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel>
+            <TextBlock x:Name="ProblemTitle" Style="{StaticResource Heading}" Text="The build stopped"/>
+            <TextBlock x:Name="ProblemSub" Style="{StaticResource Sub}" Text="Nothing was changed in your game folder."/>
+          </StackPanel>
+          <Border Grid.Row="1" CornerRadius="10" BorderThickness="1" BorderBrush="#55E2776B" Padding="24,22" Margin="0,22,0,14" VerticalAlignment="Top">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#14E2776B" Offset="0"/>
+                <GradientStop Color="#00E2776B" Offset="0.7"/>
+              </LinearGradientBrush>
+            </Border.Background>
+            <StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <Grid Width="28" Height="28">
+                  <Ellipse Fill="{StaticResource BadSoft}"/>
+                  <TextBlock Text="!" FontWeight="Bold" Foreground="{StaticResource Bad}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock x:Name="ProblemHead" FontSize="16" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="740"/>
+              </StackPanel>
+              <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+                <StackPanel>
+                  <TextBlock x:Name="ProblemText" Style="{StaticResource Note}" FontSize="14"/>
+                  <StackPanel x:Name="ProblemSteps" Margin="0,8,0,0"/>
+                </StackPanel>
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
+          <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Button x:Name="ProblemDetails" Style="{StaticResource LinkButton}" Foreground="{StaticResource InkSoft}" Content="Show details" Click="ProblemShowDetails"/>
+              <TextBlock Style="{StaticResource Faint}" FontSize="13" Text="  ·  " VerticalAlignment="Center"/>
+              <Button x:Name="CopyReport" Style="{StaticResource LinkButton}" Foreground="{StaticResource InkSoft}" Content="Copy for a bug report" Click="CopyForReport"/>
+            </StackPanel>
+            <Button x:Name="BackButton" Grid.Column="1" Style="{StaticResource Quiet}" Content="Back" Click="Back"/>
+            <Button x:Name="RepairButton" Grid.Column="2" Style="{StaticResource Primary}" Content="Repair" Margin="10,0,0,0" Click="Repair"/>
+          </Grid>
+        </Grid>
+      </Grid>
+    </Grid>
+
+    <!-- the window's own buttons, over everything -->
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0" Panel.ZIndex="9"
+                WindowChrome.IsHitTestVisibleInChrome="True">
+      <Button Style="{StaticResource Caption}" Click="Minimize" ToolTip="Minimize">
+        <Rectangle Width="10" Height="1" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+      </Button>
+      <Button Style="{StaticResource Caption}" Click="CloseWindow" ToolTip="Close">
+        <Path Data="M0,0 L10,10 M10,0 L0,10" StrokeThickness="1.2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+      </Button>
+    </StackPanel>
+  </Grid>
+</Window>

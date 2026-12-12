@@ -1,0 +1,146 @@
+# Copyright (C) 2026 Sacrappy
+
+"""HOS_ENV_FILE names the switches file a run reads instead of hookshot_env.txt beside the game.
+
+A scripted or A/B test run brings its own switches this way, and the player's hookshot_env.txt is neither read nor
+changed. Unset or empty, the game reads hookshot_env.txt as before. A named file that does not exist sets nothing: the
+run does not fall back to the player's switches.
+
+python -I -B tests/test_env_file.py [--cc gcc]
+"""
+import argparse
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def block(text, marker):
+    start = text.index(marker)
+    end = text.index("{", start) + 1
+    depth = 1
+    while depth:
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
+    return text[start:end]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--cc", default="gcc")
+    a = p.parse_args()
+    main_c = (ROOT / "host" / "hos_main.c").read_text(encoding="utf-8")
+    notes = main_c[main_c.index("static char env_notes["):main_c.index("static void load_hookshot_env(void) {")]
+    if "/* (QUICK1, HL_NV_CACHE_DIR" in notes:   # (QUICK1: the NVIDIA driver cache block sits between them; it uses the Windows API)
+        notes = notes[:notes.index("/* (QUICK1, HL_NV_CACHE_DIR")]
+    fn = block(main_c, "static int env_line_allowed(") + "\n" + block(main_c, "static void load_hookshot_env(void) {")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        game = tmp / "game"
+        game.mkdir()
+        # (the player's file sets the game's switches only: not the system's variables, HOS_ENV_FILE or paths)
+        (game / "hookshot_env.txt").write_text(
+            "HOS_T_BESIDE=1\nHL_T_NATIVE=0\nHOS_T_SHARED=beside\nVK_ADD_LAYER_PATH=/x\nLD_PRELOAD=/x.so\nPATH=C:\\x\nSDL_DYNAMIC_API=/x.so\n"
+            "HOS_ENV_FILE=other.txt\nHOS_SAMPLE_FILE=/home/x/.bashrc\nRX_VK_DUMP_DIR=C:\\Users\\x\nRX_VK_SKIP_CODE=2c56,ab\n"
+            "RX_VK_DLSS_DIR=/opt/ngx\nHOS_T_HOME=~\nSDL_VULKAN_LIBRARY=x.dll\nSDL_VIDEO_EGL_DRIVER=x.so\n"
+            "SDL_AUDIODRIVER=pulseaudio\nHOS_T_UP=..\nHOS_SAMPLE_FILE=hookshot_vk.dll\nRX_VK_FRAME_LOG=x.txt\n"
+            "RX_VK_DUMP_DIR=dumps\nHOS_PRESENT_TRACE=t.txt\nRX_VK_DLSS_DIR=\\\\server\\share\n", encoding="utf-8")
+        (tmp / "test_env.txt").write_text("# a test run's own switches\nHOS_T_OTHER=1\nHOS_T_SHARED=other\n"
+                                          "VK_T_LAYER=/y\n", encoding="utf-8")
+        exe = str(game / "hookshot").replace("\\", "\\\\")
+        fixture = r'''#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static char logged[8192];   /* (hos_log, as the game's: one line each) */
+static void hos_log(const char *fmt, ...) {
+    va_list ap;
+    size_t n = strlen(logged);
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof logged - n - 2, fmt, ap);
+    va_end(ap);
+    strcat(logged, "\n");
+}
+#ifdef _WIN32   /* (the test's own setenv/unsetenv: Windows has _putenv, which the game itself uses there) */
+static int setenv(const char *name, const char *value, int overwrite) {
+    char s[1024];
+    (void)overwrite;
+    snprintf(s, sizeof s, "%s=%s", name, value);
+    return _putenv(s);
+}
+static int unsetenv(const char *name) { return setenv(name, "", 1); }
+#endif
+#define MAX_PATH 260
+typedef unsigned long DWORD;
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
+static DWORD hos_game_path_a(char *out, DWORD size) {   /* (host/hos_paths.h: the game folder's path) */
+    snprintf(out, size, "%s", "''' + exe + r'''");
+    return (DWORD)strlen(out);
+}
+''' + notes + fn + r'''
+static int is(const char *name, const char *want) {
+    const char *v = getenv(name);
+    return want ? v && !strcmp(v, want) : !v;
+}
+static void clear(void) { unsetenv("HL_T_NATIVE"); unsetenv("HOS_T_BESIDE"); unsetenv("HOS_T_OTHER"); unsetenv("HOS_T_SHARED"); unsetenv("VK_T_LAYER"); }
+int main(int argc, char **argv) {
+    (void)argc;
+    unsetenv("HOS_ENV_FILE");                      /* out of the box: the file beside the game */
+    setenv("HOS_T_SHARED", "exported", 1);         /* (the exported value, which the file overrides: said in the log) */
+    setenv("RX_VK_SKIP_CODE", "2c56,ab", 1);       /* (the same value: no "over") */
+    load_hookshot_env();
+    CHECK(logged[0] == 0);                         /* (the log is not open yet when the file is read: nothing logged until it is) */
+    hos_env_notes_log();
+    CHECK(strstr(logged, "env: hookshot_env.txt sets HOS_T_BESIDE=1\n"));
+    CHECK(strstr(logged, "env: hookshot_env.txt sets HL_T_NATIVE=0\n"));   /* (the hybrid engine's HL_ switches: issue 30) */
+    CHECK(is("HL_T_NATIVE", "0"));
+    CHECK(strstr(logged, "env: hookshot_env.txt sets HOS_T_SHARED=beside over the environment's exported\n"));
+    CHECK(strstr(logged, "env: hookshot_env.txt sets RX_VK_SKIP_CODE=2c56,ab\n"));
+    CHECK(!strstr(logged, "RX_VK_SKIP_CODE=2c56,ab over"));
+    CHECK(strstr(logged, "env: hookshot_env.txt: VK_ADD_LAYER_PATH left out"));
+    CHECK(!strstr(logged, "sets VK_ADD_LAYER_PATH"));
+    hos_env_notes_log();                           /* (said once) */
+    CHECK(strstr(strstr(logged, "sets HOS_T_BESIDE=1") + 1, "sets HOS_T_BESIDE=1") == NULL);
+    CHECK(is("HOS_T_BESIDE", "1") && is("HOS_T_SHARED", "beside") && is("HOS_T_OTHER", NULL));
+    CHECK(is("VK_ADD_LAYER_PATH", NULL) && is("SDL_DYNAMIC_API", NULL) && is("HOS_ENV_FILE", NULL));
+    CHECK(is("HOS_SAMPLE_FILE", NULL) && is("RX_VK_DUMP_DIR", NULL) && is("HOS_T_HOME", NULL));
+    CHECK(is("RX_VK_SKIP_CODE", "2c56,ab") && is("RX_VK_DLSS_DIR", "/opt/ngx"));
+    CHECK(is("SDL_VULKAN_LIBRARY", NULL) && is("SDL_VIDEO_EGL_DRIVER", NULL) && is("HOS_T_UP", NULL));
+    CHECK(is("SDL_AUDIODRIVER", "pulseaudio") && is("HOS_SAMPLE_FILE", NULL) && is("RX_VK_FRAME_LOG", NULL));
+    CHECK(is("RX_VK_DUMP_DIR", NULL) && is("HOS_PRESENT_TRACE", NULL));
+    CHECK(getenv("LD_PRELOAD") == NULL || strcmp(getenv("LD_PRELOAD"), "/x.so"));
+    CHECK(getenv("PATH") == NULL || strcmp(getenv("PATH"), "C:\\x"));
+
+    clear();
+    setenv("HOS_ENV_FILE", "", 1);                 /* empty: as if unset */
+    load_hookshot_env();
+    CHECK(is("HOS_T_BESIDE", "1") && is("HOS_T_OTHER", NULL));
+
+    clear();
+    setenv("HOS_ENV_FILE", argv[1], 1);            /* a test run's own file, and only that one */
+    load_hookshot_env();
+    CHECK(is("HOS_T_OTHER", "1") && is("HOS_T_SHARED", "other") && is("HOS_T_BESIDE", NULL) && is("VK_T_LAYER", "/y"));
+
+    clear();
+    setenv("HOS_ENV_FILE", argv[2], 1);            /* a file that is not there: nothing, not the player's switches */
+    load_hookshot_env();
+    CHECK(is("HOS_T_BESIDE", NULL) && is("HOS_T_OTHER", NULL) && is("HOS_T_SHARED", NULL));
+    printf("PASS: HOS_ENV_FILE replaces hookshot_env.txt; unset or empty reads it as before; the player's file sets only the game's switches\n");
+    return 0;
+}
+'''
+        src = tmp / "fixture.c"
+        src.write_text(fixture, encoding="utf-8")
+        out = tmp / "fixture"
+        subprocess.run([a.cc, "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Werror", str(src), "-o", str(out)],
+                       check=True)
+        before = (game / "hookshot_env.txt").read_text(encoding="utf-8")
+        subprocess.run([str(out), str(tmp / "test_env.txt"), str(tmp / "missing.txt")], check=True)
+        if (game / "hookshot_env.txt").read_text(encoding="utf-8") != before:
+            raise SystemExit("the player's hookshot_env.txt was changed")
+
+
+if __name__ == "__main__":
+    main()
