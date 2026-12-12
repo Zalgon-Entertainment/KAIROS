@@ -9,6 +9,7 @@ The block from host/pad_sdl.c that notices this is compiled over a stand-in pad,
 - the same reading for over 1.2 s turns both sensors off once and clears motion_on (the poll turns them on again);
 - after that it waits 3 s before it would do it again, so a pad that stays frozen is not toggled every poll;
 - no reading (motion off, no pad) does nothing.
+- identical measurements with advancing sensor timestamps never count as a stopped sensor.
 
 python -I -B tests/test_gyro_rearm.py [--cc clang]
 """
@@ -37,14 +38,18 @@ def main():
 enum { HOS_SDL_SENSOR_ACCEL = 1, HOS_SDL_SENSOR_GYRO = 2 };
 static struct { void *gc; int motion_on; } pads[1];
 static int offs, logs;
+static const int motion_pad = 0;
+static uint64_t motion_sensor_ns;
 static int hos_sdl_pad_sensor_enable(void *gc, int sensor, int on) { (void)gc; (void)sensor; if (!on) offs++; return 1; }
 static const char *hos_sdl_pad_name(void *gc) { (void)gc; return "Steam Controller"; }
 static void hos_log(const char *fmt, ...) { (void)fmt; logs++; }
-static void step(int64_t now, int read, float gx) {
+static void step_sample(int64_t now, int read, float gx, uint64_t stamp) {
     const int pick = 0;
     float g[3] = {gx, 0.25f, -0.5f};
 ''' + block + r'''
+    motion_sensor_ns = stamp;
 }
+static void step(int64_t now, int read, float gx) { step_sample(now, read, gx, 0); }
 #define MS 1000000LL
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); return 1; } } while (0)
 int main(void) {
@@ -73,6 +78,12 @@ int main(void) {
     pads[0].motion_on = 1;
     for (int n = 0; n < 2000; n++, t += 4 * MS) step(t, 0, 3.0f);
     CHECK(offs == 4 && pads[0].motion_on == 1);
+    /* A still pad with new timestamped reports stays enabled. */
+    for (int n = 0; n < 500; n++, t += 4 * MS) step_sample(t, 1, 3.0f, (uint64_t)t);
+    CHECK(offs == 4 && pads[0].motion_on == 1);
+    const uint64_t stopped = (uint64_t)t;
+    for (int n = 0; n < 330; n++, t += 4 * MS) step_sample(t, 1, 3.0f, stopped);
+    CHECK(offs == 6 && pads[0].motion_on == 0 && logs == 3);
     printf("PASS: a frozen gyroscope's sensors are turned off and on again, at most every 3 s; a changing one never\n");
     return 0;
 }

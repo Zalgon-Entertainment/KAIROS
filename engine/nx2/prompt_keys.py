@@ -10,7 +10,7 @@ are pointed at the keys that move and the mouse that turns the camera.
 Data alone: the standard library imports it (the prompt packages are for nx2/prompt_assets.py and nx2/prompt_draw.py, CONTRIBUTING).
 """
 
-KEY_BASE = 0xF7C0   # (host/prompts.c: PAD_BASE + FACE_CODES x HOS_PROMPT_N, before the sticks' codes at U+F8C0)
+KEY_BASE = 0xF7C0   # (host/prompts.c: PAD_BASE + FACE_CODES x FONT_FACES, before the sticks' codes at U+F8C0)
 SLOT_BASE, SLOTS = 0xEEC0, 320   # (host/prompts.c: a text's code for a Switch button on a key, given out as they come while the game runs; U+EEC0..U+EFFF: in none of the game's fonts, below nx2/prompt_assets.py BIND_BASE's)
 FONT = "kenney_input_keyboard_&_mouse.otf"   # (in third_party/kenney_input_keyboard: nx2/prompt_assets.py KENNEY_KEYBOARD)
 

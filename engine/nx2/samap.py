@@ -12,8 +12,8 @@ import kit
 
 rows = []
 _build = os.path.join(kit.WORK, "sa", "build")
-_map = next((os.path.join(_build, m) for m in ("HeyListen.map", "hookshot.map") if os.path.exists(os.path.join(_build, m))),
-            os.path.join(_build, "HeyListen.map"))   # (HeyListen.exe since TICK-034; hookshot.map in older builds)
+_map = next((os.path.join(_build, m) for m in ("KAIROS.map", "HeyListen.map", "hookshot.map") if os.path.exists(os.path.join(_build, m))),
+            os.path.join(_build, "KAIROS.map"))
 for line in open(_map, errors="replace"):
     m = re.match(r"\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})", line)
     if m:

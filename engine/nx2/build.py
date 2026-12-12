@@ -15,7 +15,7 @@ check that the whole lifted game closes over itself: any unresolved symbol fails
 Heavy: 44 chunks of ~25 MB, ~100-200 s and ~2-3.5 GB each at -O1. The PC is shared with games: run it when the
 machine is idle, and keep --jobs low otherwise.
 
---standalone builds work/sa/build/HeyListen.exe (Linux: hookshot) instead: the standalone lift (work/sa/gen, `lift.py --standalone --write`)
+--standalone builds work/sa/build/KAIROS.exe (Linux: hookshot) instead: the standalone lift (work/sa/gen, `lift.py --standalone --write`)
 + the native runtime in host/ (TOTKPort's hos/, adapted). Objects are cached by their key in work/objcache, shared by
 both builds: the two lifts share their chunk boundaries, so every chunk without a hooked function is the same source
 and is not compiled twice.
@@ -67,14 +67,15 @@ PGO = os.environ.get("RX_PGO", "")
 LINUX = not toolchain.windows()   # (hookshot: RX_TARGET=windows on Linux builds the Windows game, with llvm-mingw)
 POSIX = os.path.join(kit.HERE, "..", "host", "posix")
 SYSROOT = os.environ.get("HOOKSHOT_SYSROOT", "")
-EXE = "hookshot" if LINUX else "HeyListen.exe"   # (HeyListen: the Windows game is HeyListen.exe; Linux keeps hookshot)
+EXE = "hookshot" if LINUX else "KAIROS.exe"
 VK_LIB = "hookshot_vk.so" if LINUX else "hookshot_vk.dll"
 
 
 def icon_res():
-    """The game exe's icon resource: HeyListen's own (assets/heylisten.res, tools/release/make_icon.py), else a work/hookshot.res
-    nx2/make_icon.py made (a release's play profile can bring upstream's), else none"""
-    for p in (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "heylisten.res"),
+    """Prefer KAIROS artwork and keep the original resources available for other builds."""
+    assets = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+    for p in (os.path.join(assets, "kairos.res"),
+              os.path.join(assets, "heylisten.res"),
               os.path.join(kit.WORK, "hookshot.res")):
         if os.path.exists(p):
             return p
@@ -1024,7 +1025,10 @@ def main():
         # (hookshot, after ProjectReLink) the back end's play profile, nx2/vk_pgo.py: RX_VK_PGO=gen counts the branches of the back
         # end's own files (not Eden's recompiler, sirit, Dear ImGui or zstd); a matching <work>/hookshot_vk.profdata (or RX_VK_PGO=<file>)
         # builds them with it. Otherwise no flag at all: the build and its object keys as they were
-        vk_pgo_flags, vk_pgo_link, vk_pgo_note = vk_pgo.choose(os.environ, kit.WORK, GPU, lambda: vk_pgo.compiler_version(cxx), not LINUX)
+        vk_pgo_flags, vk_pgo_link, vk_pgo_note = vk_pgo.choose(
+            os.environ, kit.WORK, GPU, lambda: vk_pgo.compiler_version(cxx), not LINUX,
+            None if a.dry_run else lambda: vk_pgo.windows_profile_available(cc, toolchain.native_target() + toolchain.native_link(), kit.WORK),
+        )
         print(vk_pgo_note, flush=True)
         for src in vk_sources():
             name = os.path.relpath(src, vk).replace(os.sep, "_")[:-4]
@@ -1150,7 +1154,7 @@ def main():
             import shutil
             shutil.copyfile(sdl, os.path.join(out, "libSDL2-2.0.so.0"))
     elif a.standalone and not a.only and not vk_only:
-        exe = os.path.join(out, EXE)   # (+ HeyListen.map: crash offsets -> f_<guest address>)
+        exe = os.path.join(out, EXE)   # (the adjacent .map records the offsets for crash reports)
         t = time.time()
         r = subprocess.run([cc] + toolchain.native_target() + toolchain.native_link() +
                            ["-o", exe, toolchain.link_opt("/map:" + exe[:-4] + ".map"), toolchain.link_opt("/stack:8388608"), "@" + rsp] + HOT_ORDER() + HOST_LIBS +
@@ -1209,7 +1213,8 @@ def main():
                 ([ngx_library(NGX_SDK, True)] if NGX_SDK else []) + ["-ldl", "-lpthread", "-lm"]
         else:
             link = [cc] + toolchain.native_target() + toolchain.native_link() + \
-                ["-shared", "-o", vdll, toolchain.link_opt("/map:" + vdll[:-4] + ".map"), "@" + vrsp, "-luser32"] +                 (["-lc++", "-lunwind"] if toolchain.mingw() else []) + ngx_link(NGX_SDK, toolchain.mingw())
+                ["-shared", "-o", vdll, toolchain.link_opt("/map:" + vdll[:-4] + ".map"), "@" + vrsp] + vk_pgo_link + \
+                ["-luser32"] + (["-lc++", "-lunwind"] if toolchain.mingw() else []) + ngx_link(NGX_SDK, toolchain.mingw())
         r = subprocess.run(link, capture_output=True, text=True)
         if r.returncode:
             undefined = sorted({l.strip() for l in (r.stdout + r.stderr).splitlines() if "undefined symbol" in l})

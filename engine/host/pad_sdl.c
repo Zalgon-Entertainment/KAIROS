@@ -41,8 +41,9 @@ enum { AX_LX, AX_LY, AX_RX, AX_RY, AX_LT, AX_RT };
 static struct {
     void *gc;
     int32_t id;
+    char prompt_name[96];
     uint16_t rumble_lo, rumble_hi;
-    int64_t rumble_ns;
+    int64_t rumble_ns, rumble_retry_ns;
     uint8_t hd, hd_kind, hd_ever;   /* HD rumble (hd_rumble.h): HD_RUMBLE_UNKNOWN / ON / OFF, the pad's kind, sent once */
     uint8_t hd_sent[HD_RUMBLE_PACKET_SIZE];
     int64_t hd_ns;
@@ -62,7 +63,7 @@ static int32_t state_stick[4];
 static int state_count;
 static char state_name[128];   /* the first controller's name (host/prompts.c: the button prompts' Auto) */
 static char state_last_name[128];   /* the name of the controller that had real input last (a button down, a stick past halfway) */
-static volatile LONG rumble_low, rumble_high;   /* 0..65535, set by the vibration HLE */
+static uint16_t rumble_low, rumble_high;   /* 0..65535, protected by hd_lock */
 /* the game's own vibration values per side (0 left, 1 right: {amp_low, freq_low, amp_high, freq_high}), for the pads
    that play HD rumble; silence until the game sends one */
 static SRWLOCK hd_lock = SRWLOCK_INIT;
@@ -71,6 +72,7 @@ static float hd_values[2][4] = {{0.0f, 160.0f, 0.0f, 320.0f}, {0.0f, 160.0f, 0.0
    last HOS_MOTION_HISTORY readings, newest at motion_hist[motion_head]; gyro_status for the menu */
 static HosMotion motion;
 static int64_t motion_ns, motion_reading_ns, motion_log_ns, motion_readings, motion_start_ns;
+static uint64_t motion_sensor_ns;
 static int motion_warned;
 static int motion_pad = -1;
 static uint32_t motion_serial;
@@ -103,6 +105,7 @@ static int pads_start(void) {
         hos_log("hid: SDL could not start its controller support: %s", hos_sdl_error());
         return 0;
     }
+    hos_sdl_watch_gyro();
     hos_log("hid: SDL controller support ready (DualSense, DualShock 4, Switch Pro, Xbox and others)");
     return 1;
 }
@@ -210,23 +213,26 @@ static void motion_poll(int64_t now, int count) {
     }
     InterlockedExchange(&gyro_status, any ? 2 : count ? 1 : 0);
     float a[3], g[3];
+    const uint64_t stamp = pick >= 0 ? hos_sdl_gyro_sample((uint32_t)pads[pick].id, g) : 0;
     const int read = pick >= 0 && hos_sdl_pad_sensor(pads[pick].gc, HOS_SDL_SENSOR_ACCEL, a, 3) &&
-                     hos_sdl_pad_sensor(pads[pick].gc, HOS_SDL_SENSOR_GYRO, g, 3);
+                     (stamp || hos_sdl_pad_sensor(pads[pick].gc, HOS_SDL_SENSOR_GYRO, g, 3));
     /* (a gyroscope reading the very same values for over a second has stopped: a real one always moves a little. Seen with a
        Steam Controller under Steam after Alt+Tab, when Steam's layout switch left its sensors off while SDL still had them on.
        Off and on again, as the menu's Motion controls row does, brings it back) */
     {
         static float last_g[3];
         static int64_t same_since, rearm_ns;
-        if (read && !memcmp(g, last_g, sizeof g)) {
+        if (read && pick == motion_pad && (stamp ? stamp == motion_sensor_ns : !memcmp(g, last_g, sizeof g))) {
             if (!same_since) same_since = now;
             else if (now - same_since > 1200000000LL && now >= rearm_ns) {
                 hos_sdl_pad_sensor_enable(pads[pick].gc, HOS_SDL_SENSOR_ACCEL, 0);
                 hos_sdl_pad_sensor_enable(pads[pick].gc, HOS_SDL_SENSOR_GYRO, 0);
                 pads[pick].motion_on = 0;   /* (turned on again by the loop above on the next poll) */
+                motion_sensor_ns = 0;
                 hos_log("hid: \"%s\": its gyroscope stopped changing: motion sensors turned off and on again",
                         hos_sdl_pad_name(pads[pick].gc));
                 same_since = 0, rearm_ns = now + 3000000000LL;
+                return;
             }
         } else {
             if (read) memcpy(last_g, g, sizeof g);
@@ -241,6 +247,7 @@ static void motion_poll(int64_t now, int count) {
     }
     if (!read) {
         motion_pad = -1;
+        motion_sensor_ns = 0;
         AcquireSRWLockExclusive(&state_lock);
         motion_live = 0, motion_count = 0;
         ReleaseSRWLockExclusive(&state_lock);
@@ -252,21 +259,26 @@ static void motion_poll(int64_t now, int count) {
         if (pads[pick].has_bias)
             memcpy(motion.bias, pads[pick].bias, sizeof motion.bias), motion.learned_t = pads[pick].bias_t;
         motion_pad = pick, motion_serial = pads[pick].serial, motion_ns = now;
+        motion_sensor_ns = 0;
         fresh = 1;
         motion_start_ns = now, motion_warned = 0;
         hos_log("hid: motion controls from \"%s\"", hos_sdl_pad_name(pads[pick].gc));
     }
-    /* the filter runs outside the lock (the game's input calls take it); a repeat of the last reading is no reading */
-    const int64_t dt_ns = now - motion_ns;
+    /* A fresh timestamp distinguishes a real, identical reading from a poll of the same sample. */
+    if (!fresh && stamp && stamp == motion_sensor_ns) return;
+    int64_t dt_ns = now - motion_ns;
+    if (stamp && motion_sensor_ns)
+        dt_ns = stamp > motion_sensor_ns && stamp - motion_sensor_ns <= 100000000 ? (int64_t)(stamp - motion_sensor_ns) : 0;
+    motion_sensor_ns = stamp;
     motion_ns = now;
     {   /* (the Motion deadzone row: the console's tight, standard and loose zero-drift thresholds, turns a second) */
         static const float zone[3] = {HOS_MOTION_THRESHOLD_TIGHT, HOS_MOTION_THRESHOLD, HOS_MOTION_THRESHOLD_LOOSE};
         const int z = rx_option(HOS_OPT_GYRO_DEADZONE, 1);
         motion.threshold = zone[z < 0 ? 0 : z > 2 ? 2 : z];
     }
-    if (!hos_motion_update(&motion, a, g, (float)(dt_ns / 1e9), rx_option(HOS_OPT_GYRO_SENS_X, 100) / 100.0f,
-                           rx_option(HOS_OPT_GYRO_SENS_Y, 100) / 100.0f, rx_option(HOS_OPT_GYRO_INV_X, 0),
-                           rx_option(HOS_OPT_GYRO_INV_Y, 0)) && !fresh)
+    if (!hos_motion_update_sample(&motion, a, g, (float)(dt_ns / 1e9), rx_option(HOS_OPT_GYRO_SENS_X, 100) / 100.0f,
+                                  rx_option(HOS_OPT_GYRO_SENS_Y, 100) / 100.0f, rx_option(HOS_OPT_GYRO_INV_X, 0),
+                                  rx_option(HOS_OPT_GYRO_INV_Y, 0), stamp != 0) && !fresh)
         return;
     if (!motion_warned && motion.learned_t <= 0 && now - motion_start_ns > 30000000000LL) {
         motion_warned = 1;   /* (a pad noisier than the stillness test allows: its drift is never taken off) */
@@ -287,7 +299,7 @@ static void motion_poll(int64_t now, int count) {
     r.st = motion.out;
     r.n = ++motion_readings;
     /* (the time since the reading before, capped as the filter caps it: a stalled pad's next reading is no jump) */
-    r.dt_ns = fresh ? 5000000 : now - motion_reading_ns;
+    r.dt_ns = fresh ? 5000000 : stamp ? dt_ns : now - motion_reading_ns;
     if (r.dt_ns > (int64_t)(HOS_MOTION_DT_MAX * 1e9)) r.dt_ns = (int64_t)(HOS_MOTION_DT_MAX * 1e9);
     motion_reading_ns = now;
     AcquireSRWLockExclusive(&state_lock);
@@ -361,8 +373,9 @@ static void pads_poll(void) {
                 if (!gc) continue;
                 pads[slot].gc = gc;
                 pads[slot].id = hos_sdl_pad_id(gc);
+                snprintf(pads[slot].prompt_name, sizeof pads[slot].prompt_name, "%s", hos_sdl_pad_prompt_name(gc));
                 pads[slot].rumble_lo = pads[slot].rumble_hi = 0;
-                pads[slot].rumble_ns = 0;
+                pads[slot].rumble_ns = pads[slot].rumble_retry_ns = 0;
                 hd_open(slot, gc);
                 pads[slot].motion = hos_sdl_pad_has_sensor(gc, HOS_SDL_SENSOR_GYRO) && hos_sdl_pad_has_sensor(gc, HOS_SDL_SENSOR_ACCEL);
                 pads[slot].motion_on = 0;
@@ -383,14 +396,15 @@ static void pads_poll(void) {
         int rx_option(int id, int otherwise);
         const int strength = rx_option(9, 100);   /* (the menu's Rumble strength: the motors' and HD rumble's) */
         uint16_t motors[2];
-        rumble_strength((uint16_t)rumble_low, (uint16_t)rumble_high, strength, motors);
+        float hv[2][4];
+        AcquireSRWLockShared(&hd_lock);
+        rumble_strength(rumble_low, rumble_high, strength, motors);
+        memcpy(hv, hd_values, sizeof hv);
+        ReleaseSRWLockShared(&hd_lock);
         const uint16_t lo = motors[0], hi = motors[1];
         uint8_t side[3][4];   /* (the HD rumble pads': each side's bytes, then both merged for a single Joy-Con) */
         {
-            float hv[2][4], felt[3][4];
-            AcquireSRWLockShared(&hd_lock);
-            memcpy(hv, hd_values, sizeof hv);
-            ReleaseSRWLockShared(&hd_lock);
+            float felt[3][4];
             hd_rumble_felt(hv[0], felt[0]);   /* (the game's small amplitudes, as the motors get them) */
             hd_rumble_felt(hv[1], felt[1]);
             hd_rumble_encode(felt[0], strength, side[0]);
@@ -440,11 +454,16 @@ static void pads_poll(void) {
                 if (real) pads[i].real_ns = now;
             }
             if (hd_poll(i, side, now)) continue;
-            if (rumble_due(lo, hi, pads[i].rumble_lo, pads[i].rumble_hi, now, pads[i].rumble_ns)) {
-                hos_sdl_pad_rumble(gc, lo, hi, lo || hi ? 1000 : 0);
-                pads[i].rumble_lo = lo;
-                pads[i].rumble_hi = hi;
-                pads[i].rumble_ns = now;
+            if (now >= pads[i].rumble_retry_ns &&
+                rumble_due(lo, hi, pads[i].rumble_lo, pads[i].rumble_hi, now, pads[i].rumble_ns)) {
+                if (hos_sdl_pad_rumble(gc, lo, hi, lo || hi ? 1000 : 0)) {
+                    pads[i].rumble_lo = lo;
+                    pads[i].rumble_hi = hi;
+                    pads[i].rumble_ns = now;
+                    pads[i].rumble_retry_ns = 0;
+                } else {
+                    pads[i].rumble_retry_ns = now + 80000000LL;
+                }
             }
         }
         motion_poll(now, count);
@@ -458,15 +477,13 @@ static void pads_poll(void) {
             for (int i = 0; i < MAX_PADS; i++)
                 if (pads[i].gc && pads[i].real_ns && (last < 0 || pads[i].real_ns > pads[last].real_ns)) last = i;
             if (last >= 0) {
-                const char *name = hos_sdl_pad_name(pads[last].gc);
-                snprintf(state_last_name, sizeof state_last_name, "%s", name ? name : "");
+                snprintf(state_last_name, sizeof state_last_name, "%s", pads[last].prompt_name);
             }
         }
         state_name[0] = 0;
         for (int i = 0; i < MAX_PADS; i++)
             if (pads[i].gc) {
-                const char *name = hos_sdl_pad_name(pads[i].gc);
-                snprintf(state_name, sizeof state_name, "%s", name ? name : "");
+                snprintf(state_name, sizeof state_name, "%s", pads[i].prompt_name);
                 break;
             }
         ReleaseSRWLockExclusive(&state_lock);
@@ -549,20 +566,17 @@ void hos_sdl_pad_last_name(char *out, size_t cap) {
     ReleaseSRWLockShared(&state_lock);
 }
 
-/* Vibration from the game (0..1 amplitudes of the low and high bands), for the pads that rumble. */
-void hos_sdl_rumble(float low, float high) {
-    if (low < 0) low = 0;
+/* Publish a console vibration batch as one snapshot for the motor and HD paths. */
+void hos_sdl_rumble_submit(unsigned sides, const float raw[2][4], float low, float high) {
+    if (!(low >= 0)) low = 0;
     if (low > 1) low = 1;
-    if (high < 0) high = 0;
+    if (!(high >= 0)) high = 0;
     if (high > 1) high = 1;
-    InterlockedExchange(&rumble_low, (LONG)(low * 65535));
-    InterlockedExchange(&rumble_high, (LONG)(high * 65535));
-}
-
-/* The game's own vibration value for one side (0 left, 1 right; {amp_low, freq_low, amp_high, freq_high}), for the
-   pads that play HD rumble (hd_rumble.h); nn_hid.c's vibration_send, beside hos_sdl_rumble. */
-void hos_sdl_rumble_hd(int side, const float value[4]) {
     AcquireSRWLockExclusive(&hd_lock);
-    memcpy(hd_values[side & 1], value, sizeof hd_values[0]);
+    rumble_low = (uint16_t)(low * 65535 + 0.5f);
+    rumble_high = (uint16_t)(high * 65535 + 0.5f);
+    for (unsigned side = 0; side < 2; side++) {
+        if (sides & (1u << side)) memcpy(hd_values[side], raw[side], sizeof hd_values[side]);
+    }
     ReleaseSRWLockExclusive(&hd_lock);
 }

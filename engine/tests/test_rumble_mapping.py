@@ -141,13 +141,14 @@ int main(void) {
     }
 
     /* the strength: Off is silence, it grows with the percentage and the motor's value, and stops at the top */
-    static const int percents[] = {0, 25, 50, 75, 100, 125, 150};
+    static const int percents[] = {0, 25, 50, 75, 100, 125, 150, 200, 300};
+    const int count = sizeof percents / sizeof percents[0];
     static const unsigned values[] = {0, 1, 300, 6880, 20000, 43690, 50000, 65535};
     for (int i = 0; i < 8; i++)
         for (int j = 0; j < 8; j++) {
             const unsigned h = values[i], l = values[j];
             CHECK(strength1(h, l, 0, 0) == 0 && strength1(h, l, 0, 1) == 0 && strength1(h, l, -5, 0) == 0);
-            for (int p = 1; p < 7; p++) {
+            for (int p = 1; p < count; p++) {
                 CHECK(strength1(h, l, percents[p], 0) >= strength1(h, l, percents[p - 1], 0));
                 CHECK(strength1(h, l, percents[p], 1) >= strength1(h, l, percents[p - 1], 1));
             }
@@ -155,7 +156,7 @@ int main(void) {
                 CHECK(strength1(h, l, percents[p], 0) == h * (unsigned)percents[p] / 100u);
                 CHECK(strength1(h, l, percents[p], 1) == l * (unsigned)percents[p] / 100u);
             }
-            for (int p = 5; p < 7; p++) {   /* above: the balance kept; the stronger at most the top, at it when it would pass */
+            for (int p = 5; p < count; p++) {   /* above: the balance kept; the stronger at most the top, at it when it would pass */
                 const unsigned long long sh = (unsigned long long)h * (unsigned)percents[p] / 100u;
                 const unsigned long long sl = (unsigned long long)l * (unsigned)percents[p] / 100u;
                 const unsigned oh = strength1(h, l, percents[p], 0), ol = strength1(h, l, percents[p], 1);
@@ -183,7 +184,7 @@ class RumbleMappingTests(unittest.TestCase):
         self.assertIsNotNone(call, "the poll does not scale the rumble by the menu's strength")
         self.assertRegex(call.group(1), r"rumble_low\b.*rumble_high\b")   # (heavy first, light second)
         self.assertLess(call.start(), poll.index("rumble_due("))   # (Off is a change: a stop is sent)
-        self.assertRegex(re.sub(r"\s+", " ", function(HID, "static void vibration_send")), r"\brumble_map\( ?v ?, ?amp\[dev\] ?\)")
+        self.assertRegex(re.sub(r"\s+", " ", function(HID, "static void vibration_submit")), r"\brumble_map\( ?v ?, ?amp\[dev\] ?\)")
 
     def test_mapping_and_strength(self):
         fixture = FIXTURE % {

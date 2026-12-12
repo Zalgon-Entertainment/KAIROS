@@ -75,8 +75,8 @@ static class Finder
 
     // ---- shortcuts to the built game ----
 
-    /// The game's (and its launcher's) exe name: HeyListen.exe; hookshot.exe in a folder built before HeyListen renamed it
-    public static readonly string[] GameExeNames = { "HeyListen.exe", "hookshot.exe" };
+    /// The current name followed by the names used in older installations.
+    public static readonly string[] GameExeNames = { "KAIROS.exe", "HeyListen.exe", "hookshot.exe" };
 
     public static string DesktopLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "HeyListen.lnk");
     public static string StartLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "HeyListen.lnk");

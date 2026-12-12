@@ -318,7 +318,7 @@ def font_find(cc, src, tmp):
 
 
 def texts(cc, src, tmp):
-    consts = ["PAD_BASE", "FACE_CODES", "STATIC_AT", "BIND_BASE", "KEY_BASE", "SLOT_BASE", "SLOTS", "STICK_KEYS", "STICK_GAME",
+    consts = ["PAD_BASE", "FACE_CODES", "STATIC_AT", "BIND_BASE", "FONT_FACES", "KEY_BASE", "SLOT_BASE", "SLOTS", "STICK_KEYS", "STICK_GAME",
               "BUTTON_BINDS", "BINDS", "HOS_PAD_ART_N"]
     defs = []
     for name in consts:
@@ -328,7 +328,7 @@ def texts(cc, src, tmp):
     tables = [re.search(r"static const %s\[[^\]]*\] = \{[^}]*\};" % pat, src).group(0) for pat in (
         "uint16_t switch_code", "unsigned char switch_pad", "uint16_t static_code", "uint16_t stick_code",
         "unsigned char stick_ways", "unsigned char move_default")]
-    fns = [block(src, "static unsigned stick_shows("), block(src, "static int text_code(")]
+    fns = [block(src, "static unsigned stick_shows("), block(src, "static int font_face("), block(src, "static int text_code(")]
     c, exe = Path(tmp) / "texts.c", Path(tmp) / "texts"
     c.write_text(TEXTS % {"defs": "\n".join(defs), "tables": "\n".join(tables), "fns": "\n".join(fns)}, encoding="utf-8")
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-I", str(ROOT), str(c), "-o", str(exe)],

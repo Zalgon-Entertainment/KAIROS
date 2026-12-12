@@ -24,8 +24,10 @@ static struct {
     /* controllers */
     void *PadOpen, *PadClose, *PadConnected, *PadsUpdate, *PadButton, *PadAxis, *PadName, *PadRumble;
     void *PadType, *PadEffect;   /* (optional: HD rumble, host/pad_sdl.c) */
+    void *PadVendor, *PadProduct;
     void *PadMapping, *PadHasButton, *SdlFree;   /* (optional: the log line of an opened pad, host/pad_sdl.c) */
     void *PadHasSensor, *PadSensorEnable, *PadSensorData;   /* (motion: optional, NULL in an SDL without them) */
+    void *AddEventWatch;
     void *GetGamepads, *GetGamepadID, *Free;   /* (SDL3) */
     void *NumJoysticks, *IsGameController, *DeviceInstanceID, *GetJoystick, *JoystickInstanceID;   /* (SDL2) */
 } f;
@@ -96,6 +98,8 @@ static int get_all(HMODULE m, int three) {
     GET2(PadRumble, "SDL_RumbleGamepad", "SDL_GameControllerRumble");
     /* (SDL2 2.0.12 and 2.0.16 on, SDL3 3.2 on: without them every pad keeps the motor rumble) */
     *(FARPROC *)&f.PadType = GetProcAddress(m, three ? "SDL_GetGamepadType" : "SDL_GameControllerGetType");
+    *(FARPROC *)&f.PadVendor = GetProcAddress(m, three ? "SDL_GetGamepadVendor" : "SDL_GameControllerGetVendor");
+    *(FARPROC *)&f.PadProduct = GetProcAddress(m, three ? "SDL_GetGamepadProduct" : "SDL_GameControllerGetProduct");
     *(FARPROC *)&f.PadEffect = GetProcAddress(m, three ? "SDL_SendGamepadEffect" : "SDL_GameControllerSendEffect");
     *(FARPROC *)&f.PadMapping = GetProcAddress(m, three ? "SDL_GetGamepadMapping" : "SDL_GameControllerMapping");
     *(FARPROC *)&f.PadHasButton = GetProcAddress(m, three ? "SDL_GamepadHasButton" : "SDL_GameControllerHasButton");   /* (SDL2 2.0.14 on) */
@@ -104,6 +108,7 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.PadHasSensor = GetProcAddress(m, three ? "SDL_GamepadHasSensor" : "SDL_GameControllerHasSensor");
     *(FARPROC *)&f.PadSensorEnable = GetProcAddress(m, three ? "SDL_SetGamepadSensorEnabled" : "SDL_GameControllerSetSensorEnabled");
     *(FARPROC *)&f.PadSensorData = GetProcAddress(m, three ? "SDL_GetGamepadSensorData" : "SDL_GameControllerGetSensorData");
+    if (three) *(FARPROC *)&f.AddEventWatch = GetProcAddress(m, "SDL_AddEventWatch");
     if (three) {
         GET(SetWindowPosition, "SDL_SetWindowPosition");
         GET(GetPrimaryDisplay, "SDL_GetPrimaryDisplay");
@@ -650,13 +655,21 @@ const char *hos_sdl_pad_name(void *pad) {
     const char *n = CALL(const char *(*)(void *), PadName)(pad);
     return n ? n : "?";
 }
+const char *hos_sdl_pad_prompt_name(void *pad) {
+    if (f.PadVendor && f.PadProduct && CALL(uint16_t (*)(void *), PadVendor)(pad) == 0x28de) {
+        /* SDL's Valve device table lists Triton over USB, Bluetooth and the two receivers. */
+        const uint16_t product = CALL(uint16_t (*)(void *), PadProduct)(pad);
+        if (product >= 0x1302 && product <= 0x1305) return "Steam Controller (2026)";
+    }
+    return hos_sdl_pad_name(pad);
+}
 int32_t hos_sdl_pad_id(void *pad) {
     return version == 3 ? (int32_t)CALL(uint32_t (*)(void *), GetGamepadID)(pad)
                         : CALL(int32_t (*)(void *), JoystickInstanceID)(CALL(void *(*)(void *), GetJoystick)(pad));
 }
-void hos_sdl_pad_rumble(void *pad, uint16_t low, uint16_t high, uint32_t ms) {
-    if (version == 3) CALL(_Bool (*)(void *, uint16_t, uint16_t, uint32_t), PadRumble)(pad, low, high, ms);
-    else CALL(int (*)(void *, uint16_t, uint16_t, uint32_t), PadRumble)(pad, low, high, ms);
+int hos_sdl_pad_rumble(void *pad, uint16_t low, uint16_t high, uint32_t ms) {
+    return version == 3 ? CALL(_Bool (*)(void *, uint16_t, uint16_t, uint32_t), PadRumble)(pad, low, high, ms)
+                        : CALL(int (*)(void *, uint16_t, uint16_t, uint32_t), PadRumble)(pad, low, high, ms) == 0;
 }
 /* The pad's SDL mapping string copied into out (cap bytes; "" when the SDL cannot say) */
 void hos_sdl_pad_mapping(void *pad, char *out, size_t cap) {
@@ -686,8 +699,58 @@ int hos_sdl_pad_has_sensor(void *pad, int type) {
     return version == 3 ? CALL(_Bool (*)(void *, int), PadHasSensor)(pad, type)
                         : CALL(int (*)(void *, int), PadHasSensor)(pad, type) != 0;
 }
+
+/* A watch observes gyro reports without consuming the window's events. SDL3 reports
+   the sensor's clock in nanoseconds. Its event clock is available on other devices. */
+typedef struct {
+    uint32_t type, reserved;
+    uint64_t event_ns;
+    uint32_t id;
+    int32_t sensor;
+    float data[3];
+    uint64_t sensor_ns;
+} HosSdlGyroEvent;
+_Static_assert(offsetof(HosSdlGyroEvent, sensor_ns) == 40, "SDL3 sensor event layout");
+static SRWLOCK gyro_lock = SRWLOCK_INIT;
+static HosSdlGyroEvent gyro_samples[16];
+
+static _Bool watch_gyro(void *unused, void *event) {
+    uint32_t type;
+    memcpy(&type, event, sizeof type);
+    if (type != 0x659) return 1;   /* SDL_EVENT_GAMEPAD_SENSOR_UPDATE */
+    HosSdlGyroEvent sample;
+    memcpy(&sample, event, sizeof sample);
+    if (sample.sensor == HOS_SDL_SENSOR_GYRO && sample.id) {
+        AcquireSRWLockExclusive(&gyro_lock);
+        gyro_samples[sample.id % 16] = sample;
+        ReleaseSRWLockExclusive(&gyro_lock);
+    }
+    (void)unused;
+    return 1;
+}
+
+void hos_sdl_watch_gyro(void) {
+    typedef _Bool (*EventWatch)(void *, void *);
+    if (version == 3 && f.AddEventWatch) CALL(_Bool (*)(EventWatch, void *), AddEventWatch)(watch_gyro, NULL);
+}
+
+uint64_t hos_sdl_gyro_sample(uint32_t id, float data[3]) {
+    if (!id || version != 3 || !f.AddEventWatch) return 0;
+    AcquireSRWLockShared(&gyro_lock);
+    const HosSdlGyroEvent sample = gyro_samples[id % 16];
+    ReleaseSRWLockShared(&gyro_lock);
+    if (sample.id != id) return 0;
+    memcpy(data, sample.data, sizeof sample.data);
+    return sample.sensor_ns ? sample.sensor_ns : sample.event_ns;
+}
 int hos_sdl_pad_sensor_enable(void *pad, int type, int on) {
     if (!f.PadSensorEnable) return 0;
+    if (!on && type == HOS_SDL_SENSOR_GYRO && version == 3 && f.AddEventWatch) {
+        const uint32_t id = (uint32_t)hos_sdl_pad_id(pad);
+        AcquireSRWLockExclusive(&gyro_lock);
+        if (gyro_samples[id % 16].id == id) gyro_samples[id % 16].id = 0;
+        ReleaseSRWLockExclusive(&gyro_lock);
+    }
     return version == 3 ? CALL(_Bool (*)(void *, int, _Bool), PadSensorEnable)(pad, type, on != 0)
                         : CALL(int (*)(void *, int, int), PadSensorEnable)(pad, type, on != 0) == 0;
 }

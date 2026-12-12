@@ -368,7 +368,15 @@ class HdRumbleTests(unittest.TestCase):
         self.assertIn("hd_rumble_encode(felt[2], strength, side[2])", poll)
         self.assertLess(poll.index("if (hd_poll(i, side, now)) continue;"), poll.index("rumble_due("))
         self.assertIn('getenv("HOS_HD_RUMBLE")', function(PAD, "static void hd_open"))
-        self.assertIn("hos_sdl_rumble_hd(dev, v);", function(HID, "static void vibration_send"))
+        submit = function(HID, "static void vibration_submit")
+        self.assertIn("sides |= 1u << dev;", submit)
+        self.assertEqual(submit.count("hos_sdl_rumble_submit(sides, raw,"), 1)
+        self.assertLess(submit.index("sides |= 1u << dev;"), submit.index("hos_sdl_rumble_submit(sides, raw,"))
+        setter = function(PAD, "void hos_sdl_rumble_submit")
+        self.assertLess(setter.index("AcquireSRWLockExclusive(&hd_lock)"), setter.index("rumble_low ="))
+        self.assertLess(setter.index("memcpy(hd_values[side]"), setter.index("ReleaseSRWLockExclusive(&hd_lock)"))
+        self.assertLess(poll.index("AcquireSRWLockShared(&hd_lock)"), poll.index("rumble_strength(rumble_low,"))
+        self.assertLess(poll.index("memcpy(hv, hd_values"), poll.index("ReleaseSRWLockShared(&hd_lock)"))
 
 
 if __name__ == "__main__":

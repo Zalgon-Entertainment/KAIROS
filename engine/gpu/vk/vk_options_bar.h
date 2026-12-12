@@ -86,14 +86,16 @@ void draw_options_bar(ui::Ctx& c, float height, const char* const (&titles)[Tabs
     }
 
     static OptionsTabFade fade;
-    const ImU32 active_fill = ui::alpha(ui::kTabInset, fade.update(selected, ImGui::GetTime(), animate));
+    const ImU32 active_rule = ui::alpha(ui::kGoldHi, fade.update(selected, ImGui::GetTime(), animate));
     for (size_t slot = 0; slot < Tabs; ++slot) {
         const int i = (int)(slot + first) % (int)Tabs;
         const float end = x + widths[i] * scale, middle = (x + end) * 0.5f;
         const bool active = i == selected;
-        if (active || i == hover)
+        if (active)
+            c.d->AddLine(ImVec2(x + 6 * s, height - 2 * s), ImVec2(end - 6 * s, height - 2 * s), active_rule, std::max(1.0f, 2 * s));
+        else if (i == hover)
             c.d->AddRectFilled(ImVec2(x + 2 * s, y - 18 * s), ImVec2(end - 2 * s, y + 18 * s),
-                               active ? active_fill : ui::kCellName, 5 * s);
+                               ui::kCellName, 3 * s);
         const float label_x = middle + 10 * s;
         const ImU32 ink = active ? ui::kInkBright : ui::kSoft;
         const float label_width = ui::size_of(c.f.strong, 17 * s, titles[i]).x;

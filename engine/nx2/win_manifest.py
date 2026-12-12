@@ -28,6 +28,7 @@ MANIFEST = b"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 """
 
 RT_MANIFEST = 24
+RT_VERSION = 16
 CREATEPROCESS_MANIFEST_RESOURCE_ID = 1   # (the one an exe's loader reads)
 
 
@@ -38,8 +39,39 @@ def res_entry(kind, name, data, flags=0x1030, language=0x0409):
     return header + data + b"\0" * (-len(data) & 3)
 
 
+def version_info():
+    """The executable's Details tab and the name Windows shows for the process."""
+    def block(key, value=b"", children=(), text=False):
+        prefix = struct.pack("<HHH", 0, len(value) // 2 if text else len(value), int(text))
+        prefix += (key + "\0").encode("utf-16le")
+        data = prefix + b"\0" * (-len(prefix) & 3) + value
+        for child in children:
+            data += b"\0" * (-len(data) & 3) + child
+        return struct.pack("<H", len(data)) + data[2:]
+
+    fields = {
+        "CompanyName": "ZALGON Entertainment",
+        "FileDescription": "KAIROS",
+        "FileVersion": "0.1.0.0",
+        "InternalName": "KAIROS",
+        "OriginalFilename": "KAIROS.exe",
+        "ProductName": "KAIROS",
+        "ProductVersion": "0.1.0.0",
+        "LegalCopyright": "GPL-3.0-or-later. Contains code from HeyListen by Sacrappy and Hookshot by NotRexed.",
+    }
+    strings = [block(key, (value + "\0").encode("utf-16le"), text=True) for key, value in fields.items()]
+    table = block("040904B0", children=strings, text=True)
+    var = block("Translation", struct.pack("<HH", 0x0409, 1200))
+    # VS_FIXEDFILEINFO: the Windows application preview version, 0.1.0.0.
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, 1, 0, 1, 0, 0x3F, 0, 0x40004, 1, 0, 0, 0)
+    return block("VS_VERSION_INFO", fixed, (block("StringFileInfo", children=(table,), text=True),
+                                          block("VarFileInfo", children=(var,), text=True)))
+
+
 def res_bytes(manifest=MANIFEST):
-    return res_entry(0, 0, b"", 0, 0) + res_entry(RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID, manifest)
+    return (res_entry(0, 0, b"", 0, 0)
+            + res_entry(RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID, manifest)
+            + res_entry(RT_VERSION, 1, version_info()))
 
 
 def write(path):

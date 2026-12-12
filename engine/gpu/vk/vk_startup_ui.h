@@ -19,7 +19,7 @@ inline void draw_startup_art(ui::Ctx& c, const StartupView& view, ImTextureData*
         const float half_w = image_h * aspect * 0.5f;
         c.d->AddImage(artwork->GetTexRef(), ImVec2(cx - half_w, top), ImVec2(cx + half_w, top + image_h));
     } else {
-        ui::text_mid_centre(c, c.f.strong, 64 * s, cx, top + image_h * 0.5f, ink, "KAIROS");
+        ui::text_mid_centre(c, c.f.strong, 38 * s, cx, top + image_h * 0.5f, ink, "ZALGON ENTERTAINMENT");
     }
     if (view.title.empty()) return;
 

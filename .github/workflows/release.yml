@@ -31,6 +31,7 @@ concurrency:
 jobs:
   meta:
     name: Version and mode
+    if: github.repository == 'Sacrappy/HeyListen'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

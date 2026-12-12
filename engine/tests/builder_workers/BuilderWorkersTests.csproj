@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../builder/HookshotBuilder/BuildWorkers.cs" Link="BuildWorkers.cs"/>
+    <Compile Include="../../builder/HookshotBuilder/BuildProfile.cs" Link="BuildProfile.cs"/>
+    <Compile Include="../../builder/HookshotBuilder/SetupHardware.cs" Link="SetupHardware.cs"/>
     <Compile Include="../../builder/HookshotBuilder/Runner.cs" Link="Runner.cs"/>
     <Compile Include="../../builder/HookshotBuilder/BuilderSettings.cs" Link="BuilderSettings.cs"/>
     <Compile Include="../../builder/HookshotBuilder/ShaderStep.cs" Link="ShaderStep.cs"/>

@@ -7,6 +7,7 @@ prompts/ folder, and host/prompts.c then left the game's Switch icons whatever t
 - tools/release/make_release.py packages the Python part with prompt_requirements.txt's pins and stops when the package lacks one;
 - the package check itself, on made-up site-packages folders (missing, complete, wrong version);
 - the files host/prompts.c opens under prompts/ are the ones prompt_assets.py writes, for every face prompts.c knows;
+- supplied controller pictures use the System page's canvas, and their guides point inside it;
 - the game says in its log why nothing changed when there is no prompts/ folder;
 - the Kenney fonts the faces are drawn from are in third_party, with their CC0 license, and the README credits Kenney.
 
@@ -14,6 +15,7 @@ python -I -B tests/test_release_prompt_assets.py
 """
 import importlib.util
 import re
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -93,11 +95,29 @@ def main():
     # 3. the lookup: what host/prompts.c opens is what the build writes
     src = (ENGINE / "host" / "prompts.c").read_text(encoding="utf-8")
     assets = (ENGINE / "nx2" / "prompt_assets.py").read_text(encoding="utf-8")
+    import prompt_assets
     import prompt_faces
     faces = re.search(r"faces\[HOS_PROMPT_N\] = \{([^}]*)\}", src)
     check(faces is not None, "host/prompts.c has no faces[]")
     face_names = re.findall(r'"([a-z0-9]+)"', faces.group(1))
-    check(face_names[1:] == list(prompt_faces.FACES) + ["keyboard"], "faces[] is not the Switch, prompt_faces.FACES, then the keyboard")
+    check(face_names == prompt_assets.ALL_FACES, "faces[] is not the builder's face order")
+    for face in ("xbox", "ps4", "ps5", "steamdeck", "steamcontroller"):
+        picture = prompt_faces.override(face, "Controller_Pro.png")
+        guides = prompt_faces.override(face, "Controller_Pro.parts.json")
+        check(picture and guides, "%s is missing a V5 picture or its guide coordinates" % face)
+        with open(picture, "rb") as f:
+            header = f.read(24)
+        check(header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR", "%s picture is not a PNG" % face)
+        width, height = struct.unpack(">II", header[16:24])
+        check((width, height) == (1160, 680), "%s picture does not fit the System page" % face)
+        for name, point in prompt_faces.parts(face).items():
+            if len(point) == 3:
+                x, y, radius = point
+                fits = 0 <= x - radius <= x + radius < width and 0 <= y - radius <= y + radius < height
+            else:
+                left, top, right, bottom = point
+                fits = 0 <= left < right <= width and 0 <= top < bottom <= height
+            check(fits, "%s guide part %s is outside its picture" % (face, name))
     per_face = set(re.findall(r'"%sprompts/%s/([A-Za-z.]+)"', src))
     per_face |= set(re.findall(r'prompts/%s/([A-Za-z.]+)"', src))
     check({"textures.bin", "hint.bin"} <= per_face, "prompts.c reads %s under prompts/<face>/" % sorted(per_face))

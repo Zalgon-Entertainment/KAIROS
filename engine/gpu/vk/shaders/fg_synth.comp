@@ -36,8 +36,8 @@ void main() {
     const vec3 a = textureLod(fa, (p - t * v) / size, 0.0).rgb;
     const vec3 b = textureLod(fb, (p + (1.0 - t) * v) / size, 0.0).rgb;
     const float agree = 1.0 - smoothstep(0.05, 0.16, gap(a, b));
-    // (where no vector explains the change, the nearer of the two frames as it is: a blend there was a double image, and
-    // over a camera cut or a fade a picture that neither frame shows)
-    const vec3 near = t <= 0.5 ? a0 : b0;
+    // At low motion confidence, use the closer real sample. At the midpoint,
+    // favor the latest frame so newly revealed details do not arrive a frame late.
+    const vec3 near = t < 0.5 ? a0 : b0;
     imageStore(dst, g, vec4(mix(mix(still, near, moved), mix(a, b, t), moved * agree), 1.0));
 }

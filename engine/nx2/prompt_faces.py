@@ -22,7 +22,9 @@ Each face:
            edge (r 0). The four face buttons are framed. Not a pad input's: boxes the lines keep off (x0, y0, x1, y1: a
            screen, a touchpad). SWITCH_PARTS: the game's Pro Controller's.
 """
+import json
 import os
+from functools import cache
 
 OVERRIDES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_faces")
 
@@ -97,6 +99,7 @@ FACES = {
                    start="button_options", lshoulder="button_l1", rshoulder="button_r1", ltrigger="button_l2",
                    rtrigger="button_r2")),
 }
+FACES["steamcontroller"] = FACES["steamdeck"]  # Same glyphs, separate V5 picture and guide coordinates.
 
 
 def override(face, name):
@@ -105,6 +108,21 @@ def override(face, name):
     return path if os.path.exists(path) else None
 
 
+@cache
 def parts(face):
     """the face's picture's parts (the Switch face: the game's Pro Controller), or None"""
-    return SWITCH_PARTS if face == "switch" else FACES[face].get("parts")
+    if face == "switch":
+        return SWITCH_PARTS
+    normal = FACES[face].get("parts")
+    path = override(face, "Controller_Pro.parts.json")
+    if not path or not override(face, "Controller_Pro.png"):
+        return normal
+    with open(path, encoding="utf-8") as file:
+        guide = {name: tuple(point) for name, point in json.load(file).items()}
+    controls = {name for name, point in (normal or {}).items() if len(point) == 3}
+    if not controls or not controls <= guide.keys() or any(
+        len(point) != (3 if name in controls else 4) or any(type(value) is not int for value in point)
+        for name, point in guide.items()
+    ):
+        raise ValueError(f"prompts: invalid controller guide coordinates in {path}")
+    return guide

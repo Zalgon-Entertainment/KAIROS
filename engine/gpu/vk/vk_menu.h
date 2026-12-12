@@ -54,6 +54,8 @@ struct Options {
     int show_fps = 0;
     int menu_shortcut = 0;   // 0 Insert or F1, 1 Insert only, 2 F1 only
     int menu_size = 0;   // (hookshot) the overlays' size: 0 Auto, 1 Small, 2 Medium, 3 Large (gpu/vk/vk_ui.h unit)
+    int menu_language = 0; // 0 system, then English, German, French, Spanish, Italian and Arabic
+    int graphics_detail = 0;
     int fullscreen = 0;   // borderless, at the monitor's size: F11 is the same setting
     int gpu_device = 0;   // graphics card index: 0 Auto, 1..N device 0..N-1 (gpu/vk/vk_main.cpp; RX_VK_DEVICE)
     int vsync = 0;   // V-Sync (present_mode.h): 0 Off (mailbox, else immediate: as before), 1 On (FIFO, the count below); the swapchain made again at once (RX_VK_FIFO, RX_VK_IMMEDIATE over it)

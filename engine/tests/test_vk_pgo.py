@@ -50,8 +50,8 @@ class ChooseTests(unittest.TestCase):
         prof.with_name(prof.name + ".stamp").write_text(vk_pgo.stamp_text(str(self.gpu), compiler), encoding="utf-8")
         return prof
 
-    def choose(self, env=None, windows=False, compiler=COMPILER):
-        return vk_pgo.choose(env or {}, str(self.work), str(self.gpu), self.compiler(compiler), windows)
+    def choose(self, env=None, windows=False, compiler=COMPILER, windows_link_check=None):
+        return vk_pgo.choose(env or {}, str(self.work), str(self.gpu), self.compiler(compiler), windows, windows_link_check)
 
     def test_no_profile_builds_as_before_and_says_so(self):
         for windows in (False, True):
@@ -113,14 +113,26 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual((flags, link), ([], []))
         self.assertIn("the compiler changed", note)
 
-    def test_counting_build_on_linux_only(self):
+    def test_counting_build_on_linux_and_supported_windows_toolchains(self):
         flags, link, note = self.choose({"RX_VK_PGO": "gen"})
         self.assertIn("-fprofile-instr-generate", flags)
         self.assertIn("-fprofile-continuous", flags)
         self.assertEqual(link, ["-fprofile-instr-generate"])
+        env = {"RX_VK_PGO": "gen"}
+        self.assertEqual(self.choose(env, windows=True, windows_link_check=lambda: True)[:2], (flags, link))
+        flags, link, note = self.choose(env, windows=True, windows_link_check=lambda: False)
+        self.assertEqual((flags, link), ([], []))
+        self.assertIn("could not link", note)
+
+    def test_windows_dry_run_defers_the_probe(self):
         flags, link, note = self.choose({"RX_VK_PGO": "gen"}, windows=True)
         self.assertEqual((flags, link), ([], []))
-        self.assertIn("Linux only", note)
+        self.assertIn("during the build", note)
+
+    def test_normal_windows_build_does_not_probe_the_toolchain(self):
+        check = mock.Mock()
+        self.choose(windows=True, windows_link_check=check)
+        check.assert_not_called()
 
     def test_off_ignores_a_matching_profile(self):
         self.record()
@@ -170,9 +182,9 @@ class BuildBranchTests(unittest.TestCase):
         self.assertIn("gpu/vk/vk_draw.cpp", own)
         self.assertFalse([n for n in own if "/eden/" in n or "/sirit/" in n or n.startswith("third_party/")])
 
-    def test_the_linux_link_takes_the_profile_runtime(self):
+    def test_both_links_take_the_profile_runtime(self):
         text = (ROOT / "nx2" / "build.py").read_text(encoding="utf-8")
-        self.assertIn('"@" + vrsp] + vk_pgo_link', text)
+        self.assertEqual(text.count('"@" + vrsp] + vk_pgo_link'), 2)
 
 
 class MergeTests(unittest.TestCase):

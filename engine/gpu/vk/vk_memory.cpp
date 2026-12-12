@@ -68,7 +68,7 @@
 namespace mkwvk {
 // (RX_VK_POOL_FINALIZE: the captures of the game's submits queued, and those the replay took: a finalize waits for the ones before it)
 std::atomic<uint64_t> submits_queued{0}, submits_taken{0};
-namespace { struct Pool; struct WriteBack { Pool* pool; uint64_t lo, hi; /* offsets in the pool */ bool guess = false; /* (CRASH3: a guessed range, a bare table entry's head: staged and checked, memory_staged_apply) */ }; }
+namespace { struct Pool; struct WriteBack { Pool* pool; uint64_t lo, hi; /* offsets in the pool */ }; }
 // (stream SUB1, docs/native-engine/recording-state.md, piece 10) What a submission collects as it records, and its end consumes: the mirrors
 // it synced (their synced_gen moves at its end) and the ranges its shaders wrote (copied back at its end). One per submission:
 // memory_begin_submission makes a fresh one, a group takes the current one with memory_view(), a worker adds to its group's
@@ -76,6 +76,7 @@ namespace { struct Pool; struct WriteBack { Pool* pool; uint64_t lo, hi; /* offs
 struct MemSub {
     std::vector<Pool*> synced;
     std::vector<WriteBack> writebacks;
+    std::vector<WriteBack> guessed_writebacks;   // (CRASH3: guessed ranges go through the checked write-back)
     RbPending rb;          // (the readback ring's staged ranges)
     // (CRASH3's guessed ranges' snapshots, (pool, offset) -> guest memory's bytes at the first binding. DECOUPLE: this submission's own.
     // One map cleared at each submission's start lost a pending submission's snapshots when the next one began before its end
@@ -103,6 +104,7 @@ struct Pool {
     enum : uint8_t { MIRROR_NONE, MIRROR_WANTED, MIRROR_ON, MIRROR_REFUSED } mstate = MIRROR_NONE;
     VkBuffer mirror = VK_NULL_HANDLE;
     VmaAllocation mirror_alloc = nullptr;
+    bool hot_mirror_requested = false;  // Evaluated once at the next mirror allocation.
     uint32_t synced_gen = 0;     // every page stamped up to this generation is in the mirror
     uint64_t synced_epoch = 0;   // the submission that last brought it up to date
     uint64_t sync_seg = 0;       // (and the parallel replay's segment whose uploads did)
@@ -6312,6 +6314,41 @@ int64_t st_sync_live_pages, st_sync_cap_pages, st_sync_old_pages;   // (mirror s
 std::unordered_map<uint64_t, int64_t> live_by_pool;
 std::unordered_map<uint64_t, std::pair<int64_t, int>> direct_by_pool;   // (bindings the GPU reads in guest memory: count, state)
 std::unordered_map<uint64_t, uint64_t> direct_bytes_by_pool;           // (and the bytes of those bindings: what the GPU may read over PCIe, a binding's whole range)
+
+// RX_VK_HOT_MIRROR=1 selects one repeatedly bound import from each telemetry window on discrete GPUs with up to 6 GiB.
+// Above the usual mirror budget, it may use spare space in a committed allocation with 64 MiB total allowance for this path.
+// This only prioritizes admission. The normal mirror path supplies and synchronizes its contents.
+void request_hot_mirror() {
+    static const bool enabled = [] {
+        const char* setting = getenv("RX_VK_HOT_MIRROR");
+        const uint64_t vram = device_vram_bytes();
+        return setting && atoi(setting) != 0 && !getenv("RX_VK_MIRROR_MB") && dev.memory_budget &&
+               dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && vram && vram <= (6ull << 30);
+    }();
+    if (!enabled || !mirror_on()) return;
+    Pool* best = nullptr;
+    uint64_t best_bytes = 0;
+    for (const auto& [address, usage] : direct_by_pool) {
+        if (usage.first < 60) continue;
+        const auto it = imported.find(address);
+        if (it == imported.end()) continue;
+        Pool& p = it->second;
+        if (!p.memory || (p.mstate != Pool::MIRROR_NONE && p.mstate != Pool::MIRROR_WANTED)) continue;
+        const uint64_t bytes = p.hi - p.lo;
+        const uint64_t referenced = direct_bytes_by_pool.at(address);
+        if (!bytes || bytes > (64ull << 20) || referenced < 8 * bytes) continue;
+        if (!best || referenced > best_bytes || (referenced == best_bytes && p.lo < best->lo)) {
+            best = &p;
+            best_bytes = referenced;
+        }
+    }
+    if (!best) return;
+    best->hot_mirror_requested = true;
+    if (best->mstate == Pool::MIRROR_NONE) {
+        best->mstate = Pool::MIRROR_WANTED;
+        mirror_wanted.push_back(best);
+    }
+}
 int64_t live_seen = 0;   // (pool -> pages its syncs read live, since the last report)
 
 void transfer_barrier(VkCommandBuffer cmd) {
@@ -7882,14 +7919,18 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
             return {p->buffer, off, size, 0};
         }
         // (CRASH3) a guessed range: guest memory as the mirror's sync just took it, for its checked write-back
-        if (tl_bind_guess && wb_guess_checked_on()) guess_snap_take(p, off, std::min(off + size, p->hi - p->lo));
+        const uint64_t hi = std::min(off + size, p->hi - p->lo);
+        const bool guess = tl_bind_guess && wb_guess_checked_on();
+        if (guess) guess_snap_take(p, off, hi);
         // (STEP1, HL_RB_LAG) a range the CPU reads back that the readback ring stages: no write-back, the submission's end copies it
         // (ORDER2, RX_VK_RB_EARLY) a served range's copy behind this binding's dispatch: its write-back is left out (the reads write it)
         const bool early = rbearly_bind(guest, size, p->mirror, off);
-        if (!early && (!wb_max || size <= wb_max) && !rbring_stage_bind(guest, size, p->mirror, off, lists().rb))
-            lists().writebacks.push_back({p, off, std::min(off + size, p->hi - p->lo), tl_bind_guess && wb_guess_checked_on()});
-        diff_gpu_wrote(p->lo + off, std::min(off + size, p->hi - p->lo) - off);   // (TICK-048)
-        rb_hazard_locked(p->lo + off, p->lo + std::min(off + size, p->hi - p->lo));   // (memory_rb_refresh)
+        if (!early && (!wb_max || size <= wb_max) && !rbring_stage_bind(guest, size, p->mirror, off, lists().rb)) {
+            auto& target = guess ? lists().guessed_writebacks : lists().writebacks;
+            target.push_back({p, off, hi});
+        }
+        diff_gpu_wrote(p->lo + off, hi - off);   // (TICK-048)
+        rb_hazard_locked(p->lo + off, p->lo + hi);   // (memory_rb_refresh)
     }
     return remember({p->mirror, off, size, 0});
 }
@@ -8939,13 +8980,22 @@ bool mirror_make(Pool& pool) {
         static const bool tight_rule = getenv("RX_VK_MIRROR_TIGHT") != nullptr;
         uint64_t used = 0, allowed = 0;
         const bool tight = tight_rule && vram_usage(&used, &allowed) && allowed && used > allowed / 100 * 90;
-        if (mirror_bytes + n > mirror_budget() || n > (1ull << 30) || tight) {
+        const uint64_t cap = mirror_budget();
+        const bool hot = std::exchange(p->hot_mirror_requested, false);
+        bool existing_block_only = false;
+        if (hot && !tight && mirror_bytes + n > cap && mirror_bytes + n <= cap + (64ull << 20)) {
+            uint64_t block_free = 0;
+            existing_block_only = vram_usage(&used, &allowed, &block_free) &&
+                                  block_free >= n + (128ull << 20) &&
+                                  wb_shadow_budget::pressure_room(used, allowed, block_free, n);
+        }
+        if ((mirror_bytes + n > cap && !existing_block_only) || n > (1ull << 30) || tight) {
             p->mstate = n > (1ull << 30) ? Pool::MIRROR_REFUSED : Pool::MIRROR_NONE;
             static int logged;
             if (logged++ < 8)
                 logf("vk: pool %#llx (%llu MB) stays in system memory: the mirrors have %llu MB of %llu", (unsigned long long)p->lo,
                      (unsigned long long)(n >> 20), (unsigned long long)(mirror_bytes >> 20),
-                     (unsigned long long)(mirror_budget() >> 20));
+                     (unsigned long long)(cap >> 20));
             return false;
         }
         if (!p->memory && !p->never_imported && !import_again(*p, kAgainMake)) {   // (RX_VK_NO_HOST_IMPORT: the fill reads the import)
@@ -8953,10 +9003,13 @@ bool mirror_make(Pool& pool) {
             return false;
         }
         MemKindScope mem_kind_(MemKind::Mirror);   // (TICK-038: RX_VK_RES_LOG)
-        if (!create_device_buffer(n, kUsage, p->mirror, p->mirror_alloc)) {
-            p->mstate = Pool::MIRROR_REFUSED;
+        if (!create_device_buffer(n, kUsage, p->mirror, p->mirror_alloc, false, existing_block_only)) {
+            p->mstate = existing_block_only ? Pool::MIRROR_NONE : Pool::MIRROR_REFUSED;
             return false;
         }
+        if (existing_block_only)
+            logf("vk: hot mirror in an existing VRAM block (RX_VK_HOT_MIRROR): pool %#llx, %.1f MiB, mirrors %.1f / %.1f MiB",
+                 (unsigned long long)p->lo, n / 1048576.0, (mirror_bytes + n) / 1048576.0, (cap + (64ull << 20)) / 1048576.0);
         if (p->idle_freed_epoch && rec_epoch() - p->idle_freed_epoch <= kLongIdle) {   // (TICK-057: given back as idle, wanted again)
             st_remade++, st_remade_bytes += n;
             p->remade++;
@@ -10187,6 +10240,7 @@ void end_submission_impl(VkCommandBuffer cmd, MemSub& sub) {
                 logf("vk:   bound in guest memory, by pool (the GPU reads these over PCIe; binds and the bytes of their ranges over these 600 submits, "
                      "%.1f MB in all, a range counted once a submit): %s", all / 1048576.0, ds.c_str());
             }
+            request_hot_mirror();
             direct_by_pool.clear(), direct_bytes_by_pool.clear();
             {   // (TICK-019) what else the GPU reads in imported guest memory, not through a mirror
                 static int64_t l_fast, l_fastb, l_tv, l_tvb, l_un;
@@ -10218,14 +10272,10 @@ void end_submission_impl(VkCommandBuffer cmd, MemSub& sub) {
     wbl_orphans_record(cmd);   // (WBL1: the pages put off of pools whose shadow went, copied whole)
     static const bool no_writeback = getenv("RX_VK_NO_WRITEBACK") != nullptr;   // (an experiment: none)
     std::vector<WriteBack>& writebacks = sub.writebacks;   // (stream SUB1: this submission's lists)
-    if (no_writeback) writebacks.clear();
-    // (CRASH3) the guessed ranges (a bare storage entry's head) apart: staged and checked below, never copied whole
-    static thread_local std::vector<WriteBack> guesses;
-    guesses.clear();
-    {
-        const auto mid = std::stable_partition(writebacks.begin(), writebacks.end(), [](const WriteBack& w) { return !w.guess; });
-        guesses.assign(mid, writebacks.end());
-        writebacks.erase(mid, writebacks.end());
+    std::vector<WriteBack>& guesses = sub.guessed_writebacks;
+    if (no_writeback) {
+        writebacks.clear();
+        guesses.clear();
     }
     if (!writebacks.empty() || !guesses.empty()) {
         // per pool, the ranges merged, one copy each (mirror -> the guest's pool)
@@ -10235,7 +10285,7 @@ void end_submission_impl(VkCommandBuffer cmd, MemSub& sub) {
         GprofSpan gp(cmd, "wb copies (mirror -> guest memory, with its two barriers)");   // (RX_VK_PASS_TIMING)
         gp.items = 0;
         transfer_barrier(cmd);
-        std::vector<VkBufferCopy> runs;
+        static thread_local std::vector<VkBufferCopy> runs;
         // (the write-back's diff: the runs of pools with a shadow, as chunks of 64 KB at most, for one pass after the loop)
         const bool diff = wb_diff_on() && wbd_pipe_ready();
         if (diff) shadows_forget_written(), shadows_reap(), shadows_check_room();
@@ -10548,6 +10598,7 @@ void end_submission_impl(VkCommandBuffer cmd, MemSub& sub) {
         }
         transfer_barrier(cmd);
         writebacks.clear();
+        guesses.clear();
         sub.guess_snaps.clear();
     }
     wbl_no_defer = false;   // (WBL1: the frame's flush, if this was it, is recorded)

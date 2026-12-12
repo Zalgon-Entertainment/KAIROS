@@ -243,6 +243,12 @@ int main(void) {
         const float r1 = m.out.rotation[2];
         hos_motion_update(&m, a, g0, 1.0f, 1, 1, 0, 0);
         NEAR(m.out.rotation[2], r1, 1e-6);
+        /* Identical measurements carry motion when the sensor reports a new time. */
+        start(&m, FLAT);
+        hos_motion_update_sample(&m, a, g1, 0.004f, 1, 1, 0, 0, 1);
+        const float at_first_sample = m.out.rotation[2];
+        NEAR(hos_motion_update_sample(&m, a, g1, 0.009f, 1, 1, 0, 0, 1), 1, 0);
+        NEAR(m.out.rotation[2] - at_first_sample, 0.009, 2e-4);
     }
 
     if (failures) return 1;

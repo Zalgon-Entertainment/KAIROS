@@ -10,6 +10,7 @@
 #include "hos_crash_record.h"
 #include "hos_report_prefixes.h"
 #include "hos_waitnote.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #define WIN32_LEAN_AND_MEAN
@@ -31,7 +32,6 @@
 #endif
 #ifdef __EMSCRIPTEN__
 #include <sched.h>
-#include <stdatomic.h>
 #include <unistd.h>
 #endif
 
@@ -911,6 +911,13 @@ static int short_sleep_how(const char *asked, int posix) {
     if (asked) return asked[0] && asked[0] != '0' ? 2 : 0;
     return posix ? 1 : 0;
 }
+
+/* Preserve the deadline of a short guest poll. The pause path yields once to let another thread run,
+   then polls the clock without re-entering the Windows scheduler on every check. */
+static int short_sleep_pauses(int setting, int guest_only, int guest, int64_t ns) {
+    if (setting) return setting;
+    return guest_only && guest && ns <= 100000 ? 2 : 0;
+}
 /* (longshot 11-18, #1663) A yield gives up the virtual core only, not the processor too (HOS_OS_YIELD=1: SwitchToThread
    as well, as before). OoT's job system yields after every job and every actor callback. On a PC of 4 cores in Castle
    Town's market the job threads' CPU time was about their running time plus their time inside SwitchToThread (the six
@@ -987,10 +994,23 @@ static void sleep_ns(int64_t ns, int guest) {
     if (ns < 1000000 && short_timer < (guest ? 1 : 2)) {
         /* TICK-062 B4, HOS_SHORT_SLEEP_PAUSE=1: one yield, then a PAUSE loop to the deadline (SwitchToThread in a loop
            keeps calling into the kernel and bounces the SMT sibling's work) */
-        static int pause_spin = -1;
+        static _Atomic int pause_setting = -1, guest_only = -1;
         /* (QUICK1, HOS_SHORT_SLEEP_PAUSE=2: the clock read once per eight pauses instead of four, one QPC read less in two;
            idea: Rekarina's notes, 2026-11; off until measured: 1 stays four) */
-        if (pause_spin < 0) pause_spin = getenv("HOS_SHORT_SLEEP_PAUSE") ? atoi(getenv("HOS_SHORT_SLEEP_PAUSE")) : 0;
+        int setting = atomic_load_explicit(&pause_setting, memory_order_relaxed);
+        if (setting < 0) {
+            const char *asked = getenv("HOS_SHORT_SLEEP_PAUSE");
+            setting = asked ? atoi(asked) : 0;
+            atomic_store_explicit(&pause_setting, setting, memory_order_relaxed);
+        }
+        int only_guest = atomic_load_explicit(&guest_only, memory_order_relaxed);
+        if (only_guest < 0) {
+            /* HOS_SHORT_SLEEP_GUEST=1 (Windows A/B): pause between clock checks only for guest sleeps up to 100 us. */
+            const char *asked = getenv("HOS_SHORT_SLEEP_GUEST");
+            only_guest = asked && atoi(asked) != 0;
+            atomic_store_explicit(&guest_only, only_guest, memory_order_relaxed);
+        }
+        const int pause_spin = short_sleep_pauses(setting, only_guest, guest, ns);
         if (pause_spin) {
             if (hos_now_ns() < until) SwitchToThread();
             if (pause_spin >= 2) {

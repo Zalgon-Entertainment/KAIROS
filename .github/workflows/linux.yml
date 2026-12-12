@@ -160,9 +160,12 @@ jobs:
       # tools/release/check_states.py has accepted it. appimage.sh carries work/ along.
       - name: Play profile and pipeline state list
         run: |
-          python3 -I ../tools/release/check_states.py ../profile/pipeline_states.bin
           mkdir -p work
-          cp ../profile/hookshot_pieces.prof ../profile/hot_funcs.txt ../profile/hot_order.txt ../profile/pipeline_states.bin work/
+          cp ../profile/hookshot_pieces.prof ../profile/hot_funcs.txt ../profile/hot_order.txt work/
+          if [ -f ../profile/pipeline_states.bin ]; then
+            python3 -I ../tools/release/check_states.py ../profile/pipeline_states.bin
+            cp ../profile/pipeline_states.bin work/
+          fi
           ls -l work
 
       # (called by release.yml: the version it is told, also for a dry run from a branch; otherwise git describe's)
@@ -197,7 +200,7 @@ jobs:
   release:
     name: Release files
     # (not when called by release.yml, whose own job makes the draft; a called workflow sees the caller's inputs too)
-    if: ${{ !inputs.version && startsWith(github.event.release.tag_name || inputs.tag, 'v') }}
+    if: ${{ github.repository == 'Sacrappy/HeyListen' && !inputs.version && startsWith(github.event.release.tag_name || inputs.tag, 'v') }}
     needs: [tests, appimage]
     runs-on: ubuntu-24.04
     timeout-minutes: 30

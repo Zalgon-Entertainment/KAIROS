@@ -48,7 +48,8 @@ def resources(data):
 def check_manifest():
     entries = resources(win_manifest.res_bytes())
     assert entries[0][:2] == (0, 0) and not entries[0][3], "a .res starts with an empty entry"
-    assert [(k, n) for k, n, _, _ in entries[1:]] == [(24, 1)], "one RT_MANIFEST, resource 1 (what the loader reads for an exe)"
+    assert [(k, n) for k, n, _, _ in entries[1:]] == [(24, 1), (16, 1)], "one manifest and one version resource"
+    assert "KAIROS.exe".encode("utf-16le") in entries[2][3]
     root = ET.fromstring(entries[1][3])
     page = root.findall(".//{http://schemas.microsoft.com/SMI/2019/WindowsSettings}activeCodePage")
     assert len(page) == 1 and page[0].text == "UTF-8", "activeCodePage UTF-8"

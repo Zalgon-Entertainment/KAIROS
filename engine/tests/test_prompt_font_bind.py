@@ -31,7 +31,7 @@ BIND = {0: 0, 1: 10}
 # the rest none)
 KEYS = {0: (0x45, 0), 1: (0, 0x01), 2: (0x07, 0)}
 KEY_ICONS = (0x45, 0x01, 0x49)   # (the keys with an icon in the test's cmap)
-KEYBOARD = len(prompt_faces.FACES) + 1   # (HOS_PROMPT_KEYBOARD)
+KEYBOARD = prompt_assets.FONT_FACES.index("keyboard")
 # (the movement keys the test tries, each way's two slots: up, down, left, right)
 MOVES = [
     ("the defaults", [(0x57, 0), (0x53, 0), (0x41, 0), (0x44, 0)]),
@@ -82,8 +82,8 @@ def main():
     faces = re.search(r"faces\[HOS_PROMPT_N\] = \{([^}]*)\}", src)
     check(faces is not None, "host/prompts.c has no faces[HOS_PROMPT_N]")
     names = re.findall(r'"([a-z0-9]+)"', faces.group(1))
-    check(names == prompt_assets.ALL_FACES and names[-1] == "keyboard",
-          "faces[] %s is not the Switch, prompt_faces.FACES, then the keyboard" % names)
+    check(names == prompt_assets.ALL_FACES and names[KEYBOARD] == "keyboard" and set(prompt_faces.FACES) <= set(names),
+          "faces[] %s does not match the builder's controls" % names)
     enum = re.search(r"enum \{ (HOS_PROMPT_SWITCH[^}]*)\}", api)
     check(enum is not None, "gpu/vk/vk_api.h has no HOS_PROMPT_* enum")
     ids = [e.strip() for e in enum.group(1).split(",") if e.strip()]
@@ -107,19 +107,19 @@ def main():
                         ("STICK_KEYS", prompt_keys.STICK_KEYS), ("STICK_GAME", prompt_keys.STICK_GAME)):
         d = re.search(r"#define %s (0x[0-9A-Fa-f]+|\d+)" % name, src)
         check(d is not None and int(d.group(1), 0) == value, "host/prompts.c %s is not nx2/prompt_*.py's" % name)
-    check("#define KEY_BASE (PAD_BASE + FACE_CODES * HOS_PROMPT_N)" in src, "host/prompts.c KEY_BASE is not past every face's codes")
-    check(prompt_keys.KEY_BASE == prompt_assets.PAD_BASE + prompt_assets.FACE_CODES * len(names),
+    check("#define KEY_BASE (PAD_BASE + FACE_CODES * FONT_FACES)" in src, "host/prompts.c KEY_BASE moved")
+    check(prompt_keys.KEY_BASE == prompt_assets.PAD_BASE + prompt_assets.FACE_CODES * len(prompt_assets.FONT_FACES),
           "nx2/prompt_keys.py KEY_BASE is not past every face's code points (host/prompts.c KEY_BASE)")
     check(prompt_keys.KEY_BASE + 256 <= prompt_keys.STICK_KEYS and prompt_keys.STICK_KEYS + 16 <= prompt_keys.STICK_GAME and
           prompt_keys.SLOT_BASE + prompt_keys.SLOTS <= prompt_assets.BIND_BASE and
-          prompt_assets.BIND_BASE + len(names) * len(prompt_assets.SWITCH) * len(prompt_assets.PADS) <= prompt_assets.PAD_BASE,
+          prompt_assets.BIND_BASE + len(prompt_assets.FONT_FACES) * len(prompt_assets.SWITCH) * len(prompt_assets.PADS) <= prompt_assets.PAD_BASE,
           "the keyboard face's or the live codes' points overlap")
     check(len({c for c, _, _ in prompt_keys.STICKS}) == len(prompt_keys.STICKS), "nx2/prompt_keys.py STICKS repeats a code")
 
     # the codes: the Switch buttons on glyphs 100.., the d-pad's on 150.., each face's pad icons on 200 + 100 x face.., its d-pad
     # icons on 290 + 100 x face.. (as faces_font: each Switch and d-pad code a segment of its own), the keyboard's keys' icons on
     # 900 + key, its sticks on 1200.. (theirs) and 1300.. (the game's), each stick's code a segment of its own on 1400..
-    nfaces = len(names)
+    nfaces = len(prompt_assets.FONT_FACES)
     mapping = {c: 100 + b for b, c in enumerate(prompt_assets.SWITCH)}
     mapping.update({c: 150 + k for k, c in enumerate(prompt_assets.STATIC)})
     for f in range(nfaces):
@@ -140,7 +140,7 @@ def main():
 
     harness = "\n".join([
         "#include <stdio.h>", "#include <stdlib.h>", "#include <string.h>", '#include "gpu/vk/vk_api.h"',
-        *defines(src, ["PAD_BASE", "FACE_CODES", "STATIC_AT", "KEY_BASE", "STICK_KEYS", "STICK_GAME", "HOS_PAD_ART_N"]),
+        *defines(src, ["PAD_BASE", "FACE_CODES", "STATIC_AT", "FONT_FACES", "KEY_BASE", "STICK_KEYS", "STICK_GAME", "HOS_PAD_ART_N"]),
         "static int move_keys[4][2];",
         "static int hos_binding(int set, int button, int slot) {",
         "    if (set == HOS_BIND_KEY) {",
@@ -163,6 +163,7 @@ def main():
         re.search(r"static void wr16\(.*", src).group(0),
         block(src, "static unsigned cmap4_glyph("),
         block(src, "static int cmap4_point("),
+        block(src, "static int font_face("),
         block(src, "static int cmap4_bind("),
         "int main(int argc, char **argv) {",
         "    (void)switch_pad;",
@@ -188,6 +189,8 @@ def main():
             return subprocess.run(args, check=True, capture_output=True, text=True).stdout.split()
 
         outs = [run(f, MOVES[0][1]) for f in range(nfaces)]
+        check(run(names.index("steamcontroller"), MOVES[0][1]) == outs[names.index("steamdeck")],
+              "Steam Controller did not use the shared Steam glyphs")
         moved = [(name, moves, run(KEYBOARD, moves)) for name, moves in MOVES]
     nsw, npad, nstat = len(prompt_assets.SWITCH), len(prompt_assets.PADS), len(prompt_assets.STATIC)
     default = [prompt_assets.PADS.index(p) for p in prompt_assets.DEFAULT]   # (the pad input of a Switch button unbound)

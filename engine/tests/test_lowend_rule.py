@@ -29,7 +29,7 @@ def check_source():
                                 'getenv("HL_LOWEND_TEST")', 'getenv("HL_LOWEND_FPS")',
                                 "this integrated GPU keeps its settings:",
                                 'if (!strcmp(line, "lowend_rule")) lowend_marked = true;',
-                                '"Lowest (integrated GPU)", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)"};',
+                                '"Very Low", "Low", "Medium", "High", "Very High", "Ultra"};',
                                 '&opts.preset, 0, 6, 1, tx_preset',
                                 "case 1: // Lowest (a weak integrated GPU)",
                                 "opts.resolution = lowend_rule::kResolution; opts.upscale = 2; opts.sharpness = 30;",

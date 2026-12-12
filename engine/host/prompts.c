@@ -6,7 +6,7 @@
 
    The face: hookshot_options.ini's button_prompts (the menu's Button prompts row): 0 Auto, from the first controller's name
    (SDL; with none, and none through XInput either, the keyboard's), else 1 Switch, 2 Xbox, 3 PlayStation 4, 4 PlayStation 5,
-   5 Steam Deck, 6 Keyboard. The keyboard face (nx2/prompt_keys.py) points each Switch button at the icon of the first key
+   5 Steam Deck, 6 Keyboard, 7 Steam Controller (2026). The keyboard face (nx2/prompt_keys.py) points each Switch button at the icon of the first key
    bound to it, the sticks at the keys that move (the Controls page's: stick_shows) and the mouse that turns the camera, and
    keeps the Switch's textures and the Talk ring's places. The game reads the font once, at its start; a new face or new
    controls are written where it keeps it, and its texts drawn again (the live part, below).
@@ -63,7 +63,8 @@ enum { LIVE_TEXTURES = HL_PROMPTS_LIVE_TEXTURES, LIVE_LAYOUTS = HL_PROMPTS_LIVE_
 #define STATIC_AT 24
 /* the keyboard face (nx2/prompt_keys.py): each key's icon at KEY_BASE + its key code; a text's code for a Switch button on a key,
    given out as they come (key_slot); the sticks' icons in a text, the keyboard's and the game's own (stick_code's order) */
-#define KEY_BASE (PAD_BASE + FACE_CODES * HOS_PROMPT_N)
+#define FONT_FACES (HOS_PROMPT_KEYBOARD + 1)
+#define KEY_BASE (PAD_BASE + FACE_CODES * FONT_FACES)
 #define SLOT_BASE 0xEEC0
 #define SLOTS 320
 #define STICK_KEYS 0xF8C0
@@ -73,7 +74,7 @@ enum { LIVE_TEXTURES = HL_PROMPTS_LIVE_TEXTURES, LIVE_LAYOUTS = HL_PROMPTS_LIVE_
    and the layouts follow), then the first key of each way the keys move (HOS_KEY_MOVE_*'s order: the sticks' icons in texts) */
 #define BUTTON_BINDS (2 * HOS_SW_N)
 #define BINDS (BUTTON_BINDS + 4)
-static const char *const faces[HOS_PROMPT_N] = {"switch", "xbox", "ps4", "ps5", "steamdeck", "keyboard"};
+static const char *const faces[HOS_PROMPT_N] = {"switch", "xbox", "ps4", "ps5", "steamdeck", "keyboard", "steamcontroller"};
 /* the Switch buttons' code points in the font, in HOS_SW_* order (nx2/prompt_assets.py SWITCH) */
 static const uint16_t switch_code[HOS_SW_N] = {0xE040, 0xE041, 0xE042, 0xE043, 0xE056, 0xE057, 0xE044, 0xE045,
                                                0xE046, 0xE047, 0xE04B, 0xE04C, 0xE062, 0xE060, 0xE063, 0xE061};
@@ -114,7 +115,7 @@ static int face_of_name(const char *name) {
     if (!name[0]) return HOS_PROMPT_SWITCH;
     if (contains(name, "dualsense") || contains(name, "ps5")) return HOS_PROMPT_PS5;
     if (contains(name, "dualshock") || contains(name, "ps4") || contains(name, "playstation")) return HOS_PROMPT_PS4;
-    /* (a Steam Controller names its buttons as the Deck does: L1/R1, View, Menu, Steam. SDL3 calls it "Steam Controller") */
+    if (contains(name, "steam controller (2026)")) return HOS_PROMPT_STEAMCONTROLLER;
     if (contains(name, "steam deck") || contains(name, "steam controller")) return HOS_PROMPT_STEAMDECK;
     if (contains(name, "nintendo") || contains(name, "switch") || contains(name, "joy-con")) return HOS_PROMPT_SWITCH;
     return HOS_PROMPT_XBOX;   /* (Xbox pads, and the many that copy their layout) */
@@ -153,6 +154,7 @@ static unsigned stick_shows(int i, const int *move) {
 }
 
 static int keyboard_built;   /* (the build made the keyboard face: prompts/keyboard/; choose_face) */
+static int steam_controller_built;
 
 /* Auto's face: the first controller's (by SDL's name); with none, and none through XInput either, the keyboard's */
 static int auto_face(const char *name) {
@@ -165,6 +167,8 @@ static int choose_face(const char *dir) {
     int choice = 0;
     snprintf(path, sizeof path, "%sprompts/keyboard", dir);
     keyboard_built = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+    snprintf(path, sizeof path, "%sprompts/steamcontroller/textures.bin", dir);
+    steam_controller_built = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
     snprintf(path, sizeof path, "%shookshot_options.ini", dir);
     FILE *f = fopen(path, "r");
     if (f) {
@@ -225,10 +229,13 @@ static int cmap4_point(uint8_t *st, unsigned segs, unsigned code, unsigned gid) 
 /* the face's icons: each Switch button's segment pointed at the face's icon of its pad input (unbound: of its default's; the
    keyboard face: the icon of its first key, if it has one), the d-pad's at the face's, and the sticks' at the keyboard's or the
    game's own; how many buttons bound */
+/* Both Steam devices use the same glyphs. Keep every existing code point and keyboard slot stable. */
+static int font_face(int face) { return face == HOS_PROMPT_STEAMCONTROLLER ? HOS_PROMPT_STEAMDECK : face; }
+
 static int cmap4_bind(uint8_t *st, size_t n, int face) {
     const unsigned segs = rd16(st + 6) / 2;
     if (14 + 8 * (size_t)segs + 2 > n) return 0;   /* (as cmap4_glyph: the ranges' last entry too) */
-    const unsigned base = PAD_BASE + FACE_CODES * (unsigned)face;
+    const unsigned base = PAD_BASE + FACE_CODES * (unsigned)font_face(face);
     const int keys = face == HOS_PROMPT_KEYBOARD;
     int done = 0;
     for (int b = 0; b < HOS_SW_N; b++) {
@@ -465,7 +472,11 @@ static void texture_runs_add(Run **runs, size_t *nruns, size_t *cap_runs, const 
 
 /* the face whose textures a face shows (the keyboard's: the Switch's, with the notes of its own: face_runs), and the controls
    they follow (the keyboard face: the Switch's own, its default controls: the game's pictures as they are); own: room for those */
-static int texture_face(int face) { return face == HOS_PROMPT_KEYBOARD ? HOS_PROMPT_SWITCH : face; }
+static int texture_face(int face) {
+    if (face == HOS_PROMPT_KEYBOARD) return HOS_PROMPT_SWITCH;
+    if (face == HOS_PROMPT_STEAMCONTROLLER && !steam_controller_built) return HOS_PROMPT_STEAMDECK;
+    return face;
+}
 static const int *texture_bind(int face, const int *bind, int *own) {
     if (face != HOS_PROMPT_KEYBOARD) return bind;
     for (int b = 0; b < HOS_SW_N; b++) own[b] = switch_pad[b];
@@ -966,6 +977,7 @@ static int key_slot(int b, int k) {
 }
 
 static int text_code(unsigned c, int face, const int *bind) {   /* the code that shows c's button now, else -1 */
+    face = font_face(face);
     int b = -1, k = -1;
     for (int i = 0; i < 15 && keyboard_built; i++)   /* (a stick's: the keyboard's keys, or the game's own icon) */
         if (c == stick_code[i] || c == STICK_KEYS + (unsigned)i || c == STICK_GAME + (unsigned)i)
@@ -975,8 +987,8 @@ static int text_code(unsigned c, int face, const int *bind) {   /* the code that
     if (c >= SLOT_BASE && c < SLOT_BASE + SLOTS && (int)(c - SLOT_BASE) < nslots) b = slot_button[c - SLOT_BASE];
     for (int i = 0; i < 3 && k < 0; i++)
         if (c == static_code[i]) k = i;
-    if (c >= BIND_BASE && c < BIND_BASE + HOS_PROMPT_N * HOS_SW_N * HOS_PAD_ART_N) b = (int)((c - BIND_BASE) / HOS_PAD_ART_N % HOS_SW_N);
-    if (c >= PAD_BASE + STATIC_AT && c < PAD_BASE + FACE_CODES * HOS_PROMPT_N && (c - PAD_BASE) % FACE_CODES >= STATIC_AT &&
+    if (c >= BIND_BASE && c < BIND_BASE + FONT_FACES * HOS_SW_N * HOS_PAD_ART_N) b = (int)((c - BIND_BASE) / HOS_PAD_ART_N % HOS_SW_N);
+    if (c >= PAD_BASE + STATIC_AT && c < PAD_BASE + FACE_CODES * FONT_FACES && (c - PAD_BASE) % FACE_CODES >= STATIC_AT &&
         (c - PAD_BASE) % FACE_CODES < STATIC_AT + 3)
         k = (int)((c - PAD_BASE) % FACE_CODES - STATIC_AT);
     if (k >= 0) return PAD_BASE + FACE_CODES * face + STATIC_AT + k;
@@ -1560,7 +1572,7 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     }
     /* the hint's notes, in its order (Switch L R Y X A: up, down, left, right, A) */
     static const int notes[5] = {HOS_SW_L, HOS_SW_R, HOS_SW_Y, HOS_SW_X, HOS_SW_A};
-    snprintf(path, sizeof path, "%sprompts/%s/hint.bin", dir, faces[face]);
+    snprintf(path, sizeof path, "%sprompts/%s/hint.bin", dir, faces[font_face(face)]);
     uint8_t *hint = o->hint = read_all(path, "HPHN", &hn);
     if (hint) {
         const uint32_t npads = rd32le(hint + 4);

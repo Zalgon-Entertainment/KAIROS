@@ -79,6 +79,9 @@ int main(void) {
     runs = face_runs(HOS_PROMPT_KEYBOARD, bind, sw, swn, NULL, 0, &nruns);   /* (a build without the notes) */
     CHECK(nruns == 1 && runs[0].off == 100);
     free(runs);
+    CHECK(texture_face(HOS_PROMPT_STEAMCONTROLLER) == HOS_PROMPT_STEAMDECK);
+    steam_controller_built = 1;
+    CHECK(texture_face(HOS_PROMPT_STEAMCONTROLLER) == HOS_PROMPT_STEAMCONTROLLER);
     puts("ok");
     return 0;
 }
@@ -98,6 +101,7 @@ def main():
         re.search(r"static uint32_t rd32le\(.*", src).group(0),
         block(src, "static void add_run("),
         block(src, "static void texture_runs_add("),
+        "static int steam_controller_built;",
         block(src, "static int texture_face("),
         block(src, "static const int *texture_bind("),
         block(src, "static Run *face_runs("),

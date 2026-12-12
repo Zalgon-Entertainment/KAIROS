@@ -1193,25 +1193,36 @@ static void rumble_map(const float v[4], float motor[2]) {
     motor[0] = heavy[0] > heavy[1] ? heavy[0] : heavy[1];
     motor[1] = light[0] > light[1] ? light[0] : light[1];
 }
-static void vibration_send(uint64_t handle, uint64_t value) {
+static void vibration_submit(uint64_t handles, uint64_t values, int count) {
     static float amp[2][2];
-    float v[4];
-    memcpy(v, GP(value), sizeof v);
-    const int dev = (G32(handle) >> 16) & 1;
-    rumble_map(v, amp[dev]);
-    {   /* (hookshot, issue 263) what the game asks for: the first values, then a count now and then */
+    static SRWLOCK vibration_lock = SRWLOCK_INIT;
+    float raw[2][4] = {{0}};
+    unsigned sides = 0;
+    if (count <= 0) return;
+    AcquireSRWLockExclusive(&vibration_lock);
+    for (int i = 0; i < count && i < 8; i++) {
+        const uint32_t handle = G32(handles + 4 * (uint64_t)i);
+        const int dev = (handle >> 16) & 1;
+        float *v = raw[dev];
+        memcpy(v, GP(values + 16 * (uint64_t)i), sizeof raw[dev]);
+        rumble_map(v, amp[dev]);
+        sides |= 1u << dev;
+        /* Log the first strong values and periodic peaks for controller diagnostics. */
         static long long n, strong;
         static float peak;
         if (v[0] > peak) peak = v[0];
         if (v[2] > peak) peak = v[2];
         if ((v[0] > 0.01f || v[2] > 0.01f) && strong++ < 6)
-            hos_log("hid: vibration #%lld: handle %08x, low %.2f @ %.0f Hz, high %.2f @ %.0f Hz", n, G32(handle), v[0], v[1], v[2], v[3]);
+            hos_log("hid: vibration #%lld: handle %08x, low %.2f @ %.0f Hz, high %.2f @ %.0f Hz", n, handle, v[0], v[1], v[2], v[3]);
         if ((++n & 4095) == 0) hos_log("hid: %lld vibration values, strongest %.2f since the last count", n, peak), peak = 0;
     }
-    void hos_sdl_rumble_hd(int side, const float value[4]);   /* pad_sdl.c: the value as it is, for HD rumble */
-    hos_sdl_rumble_hd(dev, v);
-    void hos_sdl_rumble(float low, float high);   /* pad_sdl.c */
-    hos_sdl_rumble(amp[0][0] > amp[1][0] ? amp[0][0] : amp[1][0], amp[0][1] > amp[1][1] ? amp[0][1] : amp[1][1]);
+    void hos_sdl_rumble_submit(unsigned sides, const float raw[2][4], float low, float high);
+    hos_sdl_rumble_submit(sides, raw, amp[0][0] > amp[1][0] ? amp[0][0] : amp[1][0],
+                           amp[0][1] > amp[1][1] ? amp[0][1] : amp[1][1]);
+    ReleaseSRWLockExclusive(&vibration_lock);
+}
+static void vibration_send(uint64_t handle, uint64_t value) {
+    vibration_submit(handle, value, 1);
 }
 static void vibration_value_idle(uint64_t v) {   /* VibrationValue {f32 amp_low, freq_low, amp_high, freq_high} */
     float idle[4] = {0.0f, 160.0f, 0.0f, 320.0f};
@@ -1233,7 +1244,7 @@ HLE(_ZN2nn3hid6detail18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14
     RET(0);
 }
 HLE(_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi) {
-    for (int i = 0; i < (int)ARG(2) && i < 8; i++) vibration_send(ARG(0) + 4 * (uint64_t)i, ARG(1) + 16 * (uint64_t)i);
+    vibration_submit(ARG(0), ARG(1), (int)ARG(2));
     RET(0);
 }
 HLE(_ZN2nn3hid6detail23GetActualVibrationValueEPNS0_14VibrationValueERKNS0_21VibrationDeviceHandleE) {

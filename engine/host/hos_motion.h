@@ -149,16 +149,19 @@ static inline void hos_motion_direction(const float quat[4], float d[9]) {
 /* One reading: SDL's accelerometer (m/s^2) and gyroscope (rad/s), dt seconds after the last one. sens_h and sens_v
    scale the turn and the tilt (1: as the pad turns); inv_h and inv_v turn them the other way. Returns 0 for a repeat
    of the last reading (no new reading: its time goes into the next), 1 otherwise. */
-static inline int hos_motion_update(HosMotion *m, const float accel_sdl[3], const float gyro_sdl[3], float dt,
-                                    float sens_h, float sens_v, int inv_h, int inv_v) {
+static inline int hos_motion_update_sample(HosMotion *m, const float accel_sdl[3], const float gyro_sdl[3], float dt,
+                                           float sens_h, float sens_v, int inv_h, int inv_v, int timestamped) {
+    for (int i = 0; i < 3; i++)
+        if (!isfinite(accel_sdl[i]) || !isfinite(gyro_sdl[i])) return 0;
     if (!(dt >= 0)) dt = 0;
-    if (m->stats_ready && !memcmp(accel_sdl, m->last_accel, sizeof m->last_accel) &&
+    if (!timestamped && m->stats_ready && !memcmp(accel_sdl, m->last_accel, sizeof m->last_accel) &&
         !memcmp(gyro_sdl, m->last_gyro, sizeof m->last_gyro)) {
         m->pending_dt += dt;
         return 0;
     }
     memcpy(m->last_accel, accel_sdl, sizeof m->last_accel), memcpy(m->last_gyro, gyro_sdl, sizeof m->last_gyro);
-    dt += m->pending_dt, m->pending_dt = 0;
+    if (!timestamped) dt += m->pending_dt;
+    m->pending_dt = 0;
     /* the Switch's frame and units (Eden's sdl_driver.cpp), clamped as Eden clamps them */
     float a[3] = {-accel_sdl[0] / HOS_MOTION_G, accel_sdl[2] / HOS_MOTION_G, -accel_sdl[1] / HOS_MOTION_G};
     float g[3] = {gyro_sdl[0] / HOS_MOTION_TAU, -gyro_sdl[2] / HOS_MOTION_TAU, gyro_sdl[1] / HOS_MOTION_TAU};
@@ -259,4 +262,9 @@ static inline int hos_motion_update(HosMotion *m, const float accel_sdl[3], cons
     memcpy(m->out.gyro, gs, sizeof gs);
     hos_motion_direction(m->quat_out, m->out.direction);
     return 1;
+}
+
+static inline int hos_motion_update(HosMotion *m, const float accel_sdl[3], const float gyro_sdl[3], float dt,
+                                    float sens_h, float sens_v, int inv_h, int inv_v) {
+    return hos_motion_update_sample(m, accel_sdl, gyro_sdl, dt, sens_h, sens_v, inv_h, inv_v, 0);
 }

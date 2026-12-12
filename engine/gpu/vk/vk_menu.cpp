@@ -23,6 +23,7 @@
 #include <cmath>
 #include <utility>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <mutex>
@@ -59,6 +60,7 @@
 #include "vk_reflex.h"
 #include "upscaler_rows.h"
 #include "menu_rows.h"   // (which dependent rows show: row_shown)
+#include "port_menu_copy.h"
 #include "menu_restart.h"
 #include "present_mode.h"
 #include "lowend_rule.h"
@@ -227,6 +229,17 @@ namespace ur = upscaler_rows;
 unsigned upscalers_available() {
     return ur::bit(ur::GAME) | ur::bit(ur::OFF) | ur::dlss_bits(dlss_why() == DLSS_OK) |
            (fsr3::supported() ? ur::bit(ur::FSR3) : 0u) | ur::fsr4_bits(fsr4_why() == FSR_OK);
+}
+int recommended_upscaler() {
+    const unsigned available = upscalers_available();
+    if (dev.props.vendorID == 0x10de && (available & ur::bit(ur::DLSS))) return ur::DLSS;
+    if (dev.props.vendorID == 0x1002 && (available & ur::bit(ur::FSR4))) return ur::FSR4;
+    if ((dev.props.vendorID == 0x1002 || dev.props.vendorID == 0x8086) && (available & ur::bit(ur::FSR3))) return ur::FSR3;
+    return ur::GAME;
+}
+
+bool recommends_upscaler(const Row& row) {
+    return row.tab == TAB_GRAPHICS && !row.value && !std::strcmp(row.name, "Recommended upscaler");
 }
 /// The Upscaler row's choice that runs (FSR 3.1 has inputs of its own; DLSS and FSR 4 run on the frame chain they share,
 /// temporal_mode; Off draws no network, vk_draw.cpp off_stand_in). DLAA and FSR 4's native AA are those engines at the Render
@@ -522,7 +535,7 @@ const char* hn_hud_layout(int v, int variant) {
 }
 const char* tx_prompts(int v) {
     static const char* t[HOS_PROMPT_N + 1] = {"Auto", "Switch", "Xbox", "PlayStation 4", "PlayStation 5", "Steam Deck",
-                                              "Keyboard"};
+                                              "Keyboard", "Steam Controller (2026)"};
     return t[std::min(std::max(v, 0), (int)HOS_PROMPT_N)];
 }
 const char* tx_gpu(int v) {
@@ -728,7 +741,7 @@ MENU_HINTS(hn_tex_res, 0,
            "The largest textures lose their top level, a quarter of their size: about 30-40% less video memory in Hyrule Field and "
            "the Market, for cards of 6 GB and less that run out of it (missing icons and text, noise). Rendered images are not touched.")
 const char* tx_preset(int v) {
-    static const char* t[] = {"Custom", "Lowest (integrated GPU)", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)"};
+    static const char* t[] = {"Custom", "Very Low", "Low", "Medium", "High", "Very High", "Ultra"};
     return t[std::min(std::max(v, 0), 6)];
 }
 void sync_preset_budgets(int p) {
@@ -969,11 +982,23 @@ MENU_HINTS(hn_prompts_text, 0,
            "The Switch's buttons.", "An Xbox controller's.", "A PlayStation 4 controller's.", "A PlayStation 5 controller's.",
            "A Steam Deck's.", "The keys and mouse buttons your controls put each action on.")
 
+const char* tx_menu_language(int v) {
+    static const char* names[] = {"System", "English", "Deutsch", "Français", "Español", "Italiano", "ﺔﻴﺑﺮﻌﻟﺍ"};
+    return names[std::clamp(v, 0, 6)];
+}
+
 Row rows[] = {
+    {TAB_SETUP, "Credits and license", nullptr, 0, 0, 0, nullptr,
+     "Contains code from HeyListen by Sacrappy (https://github.com/Sacrappy/HeyListen), licensed under the GNU GPL version 3 or later."
+     "\nBased on Hookshot by NotRexed and its contributors. KAIROS is maintained by ZALGON Entertainment."},
+    {TAB_GRAPHICS, "Advanced graphics", &opts.graphics_detail, 0, 1, 1, tx_onoff,
+     "Shows HDR, rendering filters, latency controls and settings for individual graphics features.", nullptr, false, true},
+    {TAB_GRAPHICS, "Recommended upscaler", nullptr, 0, 0, 0, nullptr,
+     "Applies the best available vendor upscaler for the active graphics card. Keeps the current resolution and frame generation settings."},
     // Graphics (the Upscaler in every build: it always has the game's own and Off)
     {TAB_GRAPHICS, "Quality preset", &opts.preset, 0, 6, 1, tx_preset,
-     "Sets the scaling rows and memory limits for a GPU with that much memory; Lowest is for a weak integrated GPU. The Upscaler and Frame "
-     "generation stay yours. On an integrated GPU the game picks Lowest once by itself if it runs under 20 fps (measured after 15 seconds of "
+     "Sets scene resolution, filtering and memory limits. The upscaler and Frame generation stay as you set them. On an integrated GPU "
+     "the game picks Very Low once by itself if it runs under 20 fps (measured after 15 seconds of "
      "play); HL_LOWEND=0 in the environment stops that, HL_LOWEND=1 chooses it for one run.",
      hn_preset},
     {TAB_GRAPHICS, "Fullscreen", &opts.fullscreen, 0, 1, 1, tx_onoff,
@@ -1104,6 +1129,8 @@ Row rows[] = {
      hn_tex_res, true, true},
 
     // Gameplay
+    {TAB_GAMEPLAY, "Menu language", &opts.menu_language, 0, 6, 1, tx_menu_language,
+     "Changes the port settings language. The game's own dialogue language is separate.", nullptr, false, true},
     {TAB_GAMEPLAY, "FPS counter", &opts.show_fps, 0, 2, 1, tx_perf,
      "FPS: frames per second and the frame time in the top right corner. Full: a panel with the GPU, VRAM, CPU and RAM load "
      "and a frame-time graph. F10 cycles Off, FPS and Full.", hn_fps, false, true},
@@ -1190,7 +1217,7 @@ Row rows[] = {
     {TAB_CONTROLS, "Stick dead zone", &opts.stick_dead_zone, 0, 5, 1, tx_stick_dead_zone,
      "How far a stick moves before the game sees it, on each axis. Lower for a precise stick, higher for one that drifts. "
      "The game's own dead zone still follows.", nullptr, false, true},
-    {TAB_CONTROLS, "Rumble strength", &opts.rumble, 0, 150, 25, tx_rumble,
+    {TAB_CONTROLS, "Rumble strength", &opts.rumble, 0, 300, 25, tx_rumble,
      "How strongly the controller rumbles, in percent of the game's rumble. Off turns it off.", nullptr, false, true},
     {TAB_MOTION, "Motion controls", &opts.gyro, 0, 1, 1, tx_gyro,
      "Aims and looks with the controller's gyroscope where the game uses motion, as on the Switch. Works with Switch Pro "
@@ -1468,8 +1495,8 @@ VisibleRows visible_rows(int tab) {
     if (tab == TAB_SETUP) {
         // Setup is a view of existing rows, so visibility, value changes and persistence stay shared.
         static const auto shortcuts = [] {
-            const int* const settings[] = {&opts.output_res, &opts.dlss, &opts.resolution, &opts.dlss_model,
-                                          &opts.fps_limit, &opts.framegen, &opts.vsync, &opts.show_fps};
+            const int* const settings[] = {&opts.preset, &opts.output_res, &opts.dlss, &opts.resolution,
+                                          &opts.fps_limit, &opts.vsync, &opts.rumble, &opts.gyro, &opts.menu_language};
             std::array<int, std::size(settings)> indices;
             indices.fill(-1);
             for (size_t n = 0; n < indices.size(); ++n)
@@ -1479,6 +1506,17 @@ VisibleRows visible_rows(int tab) {
         }();
         for (const int index : shortcuts)
             if (index >= 0 && row_shown(index)) selected.indices[selected.count++] = index;
+        for (int i = 0; i < kRows; ++i)
+            if (rows[i].tab == TAB_SETUP && row_shown(i)) selected.indices[selected.count++] = i;
+    } else if (tab == TAB_GRAPHICS && !opts.graphics_detail) {
+        const int* const essentials[] = {&opts.preset, &opts.fullscreen, &opts.output_res, &opts.gpu_device, &opts.dlss,
+                                         &opts.resolution, &opts.fps_limit, &opts.vsync, &opts.framegen};
+        for (const int* value : essentials)
+            for (int i = 0; i < kRows; ++i)
+                if (rows[i].value == value && row_shown(i)) selected.indices[selected.count++] = i;
+        for (int i = 0; i < kRows; ++i)
+            if (recommends_upscaler(rows[i]) || rows[i].value == &opts.graphics_detail)
+                selected.indices[selected.count++] = i;
     } else {
         for (int i = 0; i < kRows; ++i)
             if (rows[i].tab == (MenuTab)tab && row_shown(i)) selected.indices[selected.count++] = i;
@@ -1518,7 +1556,7 @@ bool is_slider(const Row& r) { return (!strncmp(r.name, "PsychoV35 ", 10) && r.h
 /// (a scale: the arrows and a click stop at its ends; Rumble strength would go from Off to its strongest)
 bool stops_at_ends(const Row& r) { return (!strncmp(r.name, "PsychoV35 ", 10) && r.hi > 2) || r.value == &opts.mouse_sens || r.value == &opts.rumble || r.value == &opts.gyro_sens_x || r.value == &opts.gyro_sens_y || r.value == &opts.volume; }
 /// (the ini's Rumble strength on the menu's steps: 0 to 150, the nearest 25)
-int rumble_step(int v) { return (std::min(std::max(v, 0), 150) + 12) / 25 * 25; }
+int rumble_step(int v) { return (std::min(std::max(v, 0), 300) + 12) / 25 * 25; }
 std::string ini_path() {
     char exe[MAX_PATH];
     const DWORD n = game_module_path(exe, MAX_PATH);
@@ -1841,7 +1879,8 @@ const char* pad_name(int p) {
          "D-pad left", "D-pad right", "L2", "R2"},
         {"A", "B", "X", "Y", "View", "Steam", "Menu", "L3", "R3", "L1", "R1", "D-pad up", "D-pad down", "D-pad left",
          "D-pad right", "L2", "R2"}};
-    const int face = opts.prompts ? opts.prompts - 1 : host && host->prompt_face ? host->prompt_face() : -1;
+    const int selected = opts.prompts ? opts.prompts - 1 : host && host->prompt_face ? host->prompt_face() : -1;
+    const int face = selected == HOS_PROMPT_STEAMCONTROLLER ? HOS_PROMPT_STEAMDECK : selected;
     return p >= 0 && p < HOS_PAD_N ? t[face >= 0 && face < HOS_PROMPT_KEYBOARD ? face + 1 : 0][p] : "None";
 }
 std::string menu_combo_text() {
@@ -2194,9 +2233,76 @@ bool options_motion_enabled() {
 #endif
 }
 
+struct SetupCopy { const char* name; const char* help; };
+
+int system_menu_language() {
+    static const int language = [] {
+#ifdef _WIN32
+        switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+        case LANG_GERMAN: return 2;
+        case LANG_FRENCH: return 3;
+        case LANG_SPANISH: return 4;
+        case LANG_ITALIAN: return 5;
+        case LANG_ARABIC: return 6;
+        default: return 1;
+        }
+#else
+        const char* lang = std::getenv("LC_ALL");
+        if (!lang || !*lang) lang = std::getenv("LC_MESSAGES");
+        if (!lang || !*lang) lang = std::getenv("LANG");
+        const char* const codes[] = {"de", "fr", "es", "it", "ar"};
+        for (int i = 0; lang && i < 5; ++i)
+            if (std::strncmp(lang, codes[i], 2) == 0) return i + 2;
+        return 1;
+#endif
+    }();
+    return language;
+}
+
+const char* port_text(const char* english) {
+    return menu_locale::text(english, opts.menu_language ? opts.menu_language : system_menu_language());
+}
+
+SetupCopy setup_copy(const Row& row, bool german) {
+    struct Entry { const int* value; SetupCopy en, de; };
+    static const Entry labels[] = {
+        {&opts.output_res, {"Output size", "Sets the resolution of the finished image."}, {"Ausgabeauflösung", "Legt die Auflösung des fertigen Bilds fest."}},
+        {&opts.dlss, {"Upscaler", "Selects how the scene is scaled to the output size."}, {"Upscaling", "Wählt das Verfahren, das die Szene auf die Ausgabeauflösung skaliert."}},
+        {&opts.resolution, {"Scene resolution", "Sets the resolution used to render the 3D scene."}, {"Szenenauflösung", "Legt fest, in welcher Auflösung die 3D-Szene berechnet wird."}},
+        {&opts.dlss_model, {"DLSS model", "Chooses the NVIDIA DLSS reconstruction model."}, {"DLSS-Modell", "Wählt das Rekonstruktionsmodell für NVIDIA DLSS."}},
+        {&opts.fps_limit, {"Frame rate limit", "Sets the upper limit for the displayed frame rate."}, {"FPS-Limit", "Begrenzt die angezeigte Bildrate."}},
+        {&opts.framegen, {"Frame generation", "Adds interpolated frames between the frames rendered by the game."}, {"Zwischenbilder", "Fügt zwischen den berechneten Spielbildern interpolierte Bilder ein."}},
+        {&opts.vsync, {"V-Sync", "Synchronizes the display of frames with the monitor."}, {"V-Sync", "Gleicht die Bildausgabe mit dem Monitor ab."}},
+        {&opts.show_fps, {"Performance overlay", "Shows frame times and hardware load while playing."}, {"Leistungsanzeige", "Zeigt Bildzeiten und Hardwareauslastung während des Spielens."}},
+        {&opts.rumble, {"Vibration strength", "Adjusts the strength of the controller's vibration."}, {"Vibrationsstärke", "Regelt, wie stark der Controller vibriert."}},
+        {&opts.gyro, {"Motion controls", "Uses a supported controller's gyroscope for aiming."}, {"Bewegungssteuerung", "Nutzt zum Zielen das Gyroskop eines unterstützten Controllers."}},
+    };
+    for (const Entry& entry : labels)
+        if (row.value == entry.value) return german ? entry.de : entry.en;
+    return {row.name, row.help};
+}
+
+void port_row_name(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* title, bool selected, bool inactive, bool needs_restart) {
+    const float s = c.s;
+    if (selected) {
+        c.d->AddRectFilled(a, b, ui::kTabInset, 3 * s);
+        c.d->AddRectFilled(a + ImVec2(0, 7 * s), ImVec2(a.x + 2 * s, b.y - 7 * s), ui::kGoldHi);
+    } else {
+        c.d->AddLine(ImVec2(a.x + 12 * s, b.y), ImVec2(b.x - 12 * s, b.y), ui::kBannerEdge);
+    }
+    if (needs_restart) ui::diamond(c, ImVec2(b.x - 12 * s, (a.y + b.y) * 0.5f), 4 * s, ui::kGoldHi);
+    c.d->PushClipRect(a + ImVec2(9 * s, 0), b - ImVec2((needs_restart ? 23 : 6) * s, 0), true);
+    ui::text_mid(c, selected ? c.f.strong : c.f.body, 18.5f * s, a.x + 13 * s, (a.y + b.y) * 0.5f,
+                 inactive ? ui::kSoft : selected ? ui::kInkBright : ui::kInk, title);
+    c.d->PopClipRect();
+}
+
 void draw_options(ui::Ctx& c) {
     const float s = c.s, hh = banner_h(c);
-    const char* const tab_titles[TAB_COUNT] = {"Graphics", "Gameplay", "Controls", "Debug", "Setup"};
+    const bool setup = cur_tab == TAB_SETUP;
+    const bool german = (opts.menu_language ? opts.menu_language : system_menu_language()) == 2;
+    const char* const tab_titles[TAB_COUNT] = {port_text("Graphics"), port_text("Gameplay"), port_text("Controls"),
+                                             port_text("Debug"), port_text("Setup")};
     const int active_tab = cur_tab == TAB_MOTION ? TAB_CONTROLS : cur_tab;
     draw_options_bar(c, hh, tab_titles, TAB_SETUP, active_tab, hover_tab, options_motion_enabled(), hits);
     // the rows, in the column; the help beside it
@@ -2209,16 +2315,24 @@ void draw_options(ui::Ctx& c) {
     if (!count) return;
     const int sel = std::clamp(tab_selected[cur_tab], 0, count - 1);
     const Row& selr = rows[visible.indices[sel]];
+    const SetupCopy selected_copy = {port_text(selr.name), german ? setup_copy(selr, true).help : port_text(selr.help)};
     const char* hint = selr.value && selr.hint ? selr.hint(*selr.value, -1) : nullptr;
     const std::string pending_line = (cur_tab == TAB_SETUP || cur_tab == TAB_GRAPHICS || cur_tab == TAB_DEBUG) && restart_pending() ? restart_line(c, 16 * s, hx1 - hx0 - 66 * s) : "";
     static float help_tall = 0, help_tall_w = 0;
     if (help_tall_w != hx1 - hx0) help_tall_w = hx1 - hx0, help_tall = measure_help(c, hx1 - hx0 - 48 * s);
     // (a row that opens a page (Motion, Controls, Open debug tools): A or Enter opens it; Restart and Quit: A or Enter twice)
     const bool confirms = &selr == &rows[kRestartRow] || &selr == &rows[kQuitRow];
-    ui::Prompt prompt_list[5] = {{ui::kUpDown, "Choose"}, {ui::kLeftRight, "Change"}, {ui::kTabs, "Tabs"}, {ui::kBack, "Close"}};
+    ui::Prompt prompt_list[5] = {{ui::kUpDown, port_text("Choose")}, {ui::kLeftRight, port_text("Change")},
+                                 {ui::kTabs, port_text("Tabs")}, {ui::kBack, port_text("Close")}};
     int prompts_n = cur_tab == TAB_MOTION ? 3 : 4;
-    if (!selr.value) prompt_list[1] = {ui::kConfirm, confirms ? (pending == &selr ? "Confirm" : selr.name) : "Open"};
-    if (cur_tab == TAB_MOTION) prompt_list[2] = {ui::kBack, "Back"};   // (Esc: to Controls)
+    if (!selr.value) prompt_list[1] = {ui::kConfirm, port_text(confirms ? (pending == &selr ? "Confirm" : selr.name) :
+                                                                      recommends_upscaler(selr) ? "Apply" : "Open")};
+    if (cur_tab == TAB_MOTION) prompt_list[2] = {ui::kBack, port_text("Back")};
+    if (selr.tab == TAB_SETUP && !selr.value) {
+        prompt_list[1] = prompt_list[2];
+        prompt_list[2] = prompt_list[3];
+        prompts_n = 3;
+    }
     if (selr.cheat >= 0) {   // (a debug tool: Change when Left and Right do something, then what confirm does)
         prompts_n = 1;
         if (selr.cheat <= 1 || selr.cheat == 7 || cheat_chooses(selr.cheat)) prompt_list[prompts_n++] = {ui::kLeftRight, "Change"};
@@ -2228,19 +2342,23 @@ void draw_options(ui::Ctx& c) {
     const float bar_top = ui::prompt_bar_top(c);   // (the strip itself drawn last, over all: below)
     float bottom = std::min(c.h - c.safe, bar_top) - 10 * s;   // (the rows end above the prompts)
     const bool after = restart_changed(selr);
-    const float rh = 40 * s, pitch = 48 * s, top = hh + 28 * s, rx0 = cx0 + 28 * s, rx1 = cx1 - 20 * s,
+    const float rh = 40 * s, pitch = (setup ? 44 : 48) * s, top = hh + (setup ? 73 : 28) * s, rx0 = cx0 + 28 * s, rx1 = cx1 - 20 * s,
                 split = rx0 + (rx1 - rx0) * 0.55f;
+    const float min_help = setup ? 0 : help_tall;
+    if (setup)
+        ui::text_mid(c, c.f.heading, 23 * s, rx0 + 10 * s, hh + 44 * s, ui::kInkBright,
+                     port_text("Output resolution and input"));
     if (narrow) {   // (the help over the column's foot, the rows above it: at most half the room, the rows get the rest)
         // (bound help height so it leaves room for at least one row above it)
         const float max_help = std::max(0.0f, (bottom - top - rh - 16 * s) * 0.5f);
-        const float help_h = std::min(22 * s + 32 * s + help_tall + (after ? 30 * s : 0) + (pending_line.empty() ? 0 : 52 * s) + 22 * s,
+        const float help_h = std::min(22 * s + 32 * s + (setup ? 57 * s : min_help) + (after ? 30 * s : 0) + (pending_line.empty() ? 0 : 52 * s) + 22 * s,
                                       max_help);
         bottom = std::min(bar_top, c.h - c.safe) - help_h - 16 * s;
-        help_box(c, hx0, hx1, bottom + 8 * s, selr.name, selr.help, hint, pending_line.empty() ? nullptr : pending_line.c_str(), help_tall,
+        help_box(c, hx0, hx1, bottom + 8 * s, selected_copy.name, selected_copy.help, hint, pending_line.empty() ? nullptr : pending_line.c_str(), min_help,
                  after, bottom + 8 * s, bar_top - 10 * s);
     } else {
-        help_box(c, hx0, hx1, top, selr.name, selr.help, hint,
-                 pending_line.empty() ? nullptr : pending_line.c_str(), help_tall, after, hh + 18 * s, bar_top - 12 * s);
+        help_box(c, hx0, hx1, top, selected_copy.name, selected_copy.help, hint,
+                 pending_line.empty() ? nullptr : pending_line.c_str(), min_help, after, hh + 18 * s, bar_top - 12 * s);
     }
     // (guarantee bottom stays at or below top + rh so scroll_rows and PushClipRect never receive an inverted range)
     bottom = std::max(bottom, top + rh);
@@ -2260,7 +2378,7 @@ void draw_options(ui::Ctx& c) {
             continue;
         }
         const bool selected = i == sel;
-        name_cell(c, ImVec2(rx0, y), ImVec2(split, y + rh), r.name, selected, restart_changed(r), 18.5f, row_inactive(r.value));
+        port_row_name(c, ImVec2(rx0, y), ImVec2(split, y + rh), port_text(r.name), selected, row_inactive(r.value), restart_changed(r));
         const ImVec2 va(split + 6 * s, y), vb(rx1, y + rh);
         float t0 = 0, t1 = 0;
         const std::string tool = r.cheat >= 0 ? cheat_value(r.cheat) : "";
@@ -2271,17 +2389,22 @@ void draw_options(ui::Ctx& c) {
             choice_cell(c, va, vb, tool, selected, cheat_chooses(r.cheat), cheat_chooses(r.cheat));
         } else if (!r.value) {   // (a page, or Restart and Quit: Confirm until the second press)
             if (pending == &r) choice_cell(c, va, vb, "Press again to confirm", selected, false, false);
-            else if (is_psychov35_reset_row(r)) choice_cell(c, va, vb, "Reset", selected, false, false);   // (an action, not a page)
+            else if (is_psychov35_reset_row(r)) choice_cell(c, va, vb, port_text("Reset"), selected, false, false);
+            else if (recommends_upscaler(r)) {
+                static const char* const names[] = {"Game's own", "NVIDIA DLSS", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4"};
+                choice_cell(c, va, vb, port_text(names[recommended_upscaler()]), selected, false, false);
+            }
+            else if (r.tab == TAB_SETUP) choice_cell(c, va, vb, "GPL-3.0-or-later", selected, false, false, true);
             else {
                 choice_cell(c, va, vb, "", selected, false, false);
                 ui::triangle(c, ImVec2(vb.x - 15 * s, y + rh * 0.5f), 10 * s, 1, selected ? ui::kGoldInk : ui::kInk);
             }
         } else {
             const bool fixed = row_fixed(r.value);
-            const std::string lo = r.text(r.lo), hi = r.text(r.hi);
+            const std::string lo = port_text(r.text(r.lo)), hi = port_text(r.text(r.hi));
             const float half = (vb.x - va.x) * 0.5f - 18 * s;
             if (is_slider(r)) {
-                slider_cell(c, va, vb, r.text(*r.value), menu_hit::slider_permille(*r.value, r.lo, r.hi), selected, &t0, &t1);
+                slider_cell(c, va, vb, port_text(r.text(*r.value)), menu_hit::slider_permille(*r.value, r.lo, r.hi), selected, &t0, &t1);
             } else if (r.hi - r.lo == r.step && !fixed && ui::size_of(c.f.strong, 18 * s, lo.c_str()).x <= half &&
                        ui::size_of(c.f.strong, 18 * s, hi.c_str()).x <= half) {
                 halves_cell(c, va, vb, lo.c_str(), hi.c_str(), *r.value == r.hi, selected, fixed);
@@ -2289,7 +2412,7 @@ void draw_options(ui::Ctx& c) {
                 const bool output_row = r.value == &opts.output_res;
                 const bool left = !fixed && (!output_row || step_output_choice(*r.value, -1) != *r.value) && (!stops_at_ends(r) || *r.value > r.lo);
                 const bool right = !fixed && (!output_row || step_output_choice(*r.value, 1) != *r.value) && (!stops_at_ends(r) || *r.value < r.hi);
-                choice_cell(c, va, vb, r.text(*r.value), selected, left, right, fixed);
+                choice_cell(c, va, vb, port_text(r.text(*r.value)), selected, left, right, fixed);
             }
         }
         hits.add(rx0, std::max(y, top - 8 * s), rx1, std::min(y + rh, bottom + 8 * s), menu_hit::kRow, i, va.x, vb.x, t0, t1);
@@ -3529,7 +3652,16 @@ void menu_tick() {
         } else if (r.cheat >= 0) cheat_press(r.cheat, press, changed);   // (a debug tool: on the Debug tab itself)
         else if (press[7] && is_motion_row(r)) cur_tab = TAB_MOTION, tab_selected[TAB_MOTION] = 0, press[7] = false, changed = true;
         else if (press[7] && is_psychov35_reset_row(r)) psychov35_reset(), save(), press[7] = false, changed = true;
-        else if (press[7] && !r.value && can_bind()) page = 1, csel = 0, ccol = 0, changed = true;
+        else if (press[7] && recommends_upscaler(r)) {
+            const int recommended = recommended_upscaler();
+            if (opts.dlss != recommended) {
+                opts.dlss = recommended;
+                save();
+            }
+            press[7] = false;
+            changed = true;
+        }
+        else if (press[7] && !r.value && r.tab != TAB_SETUP && can_bind()) page = 1, csel = 0, ccol = 0, changed = true;
         if ((press[3] || press[4] || press[7]) && r.value) {   // (Enter, or A, as Right)
             if (press[7]) press[4] = true;
             change_row(r, *r.value + (press[4] ? r.step : -r.step), press[4] ? 1 : -1);

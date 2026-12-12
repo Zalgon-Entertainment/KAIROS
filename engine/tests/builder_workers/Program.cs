@@ -16,7 +16,7 @@ static class Program
     }
 
     static ProcessStartInfo Info(Tools tools, string[] args, int? workers = null) =>
-        (ProcessStartInfo)InfoMethod.Invoke(null, new object?[] { tools, args, workers, null })!;   // (ngxSdk: none)
+        (ProcessStartInfo)InfoMethod.Invoke(null, new object?[] { tools, args, workers, null, null })!;
 
     static async Task<JsonElement> Delivery(ProcessStartInfo info)
     {
@@ -104,6 +104,9 @@ static class Program
             }
 
             ShaderStepChecks(root);
+            Require(SetupHardware.AutomaticWorkers(16, 40 * SetupHardware.GiB) == 10, "The automatic worker count must reserve memory for Windows.");
+            Require(SetupHardware.AutomaticWorkers(8, 3 * SetupHardware.GiB) == 1, "Low-memory machines must keep a compiler available.");
+            Require(SetupHardware.AutomaticWorkers(8, 64 * SetupHardware.GiB) == 8, "The worker count must respect the number of threads.");
             Require(BuildWorkers.Choices(4).SequenceEqual(new object[] { BuildWorkers.Automatic, 1, 2, 3, 4 }),
                 "The menu must offer Automatic first and one count per logical processor.");
             Require(BuildWorkers.Choices(0).SequenceEqual(new object[] { BuildWorkers.Automatic, 1 }), "CPU fallback must still offer one worker.");

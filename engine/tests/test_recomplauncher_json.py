@@ -176,7 +176,7 @@ class RecompLauncherJsonTests(unittest.TestCase):
         # (the launcher features list was not the cause of the developer page's 0 of 6 features: it is not declared)
         self.assertNotIn("requires", self.doc)
         # (make_game.py puts the game where the setup and AppRun look: the Windows launcher layout, bin/ beside image.bin, and the Linux one)
-        self.assertTrue("HeyListen.exe" in make_game.BESIDE or "hookshot" in make_game.BESIDE)   # (BESIDE is the host platform's)
+        self.assertTrue("KAIROS.exe" in make_game.BESIDE or "hookshot" in make_game.BESIDE)   # (BESIDE is the host platform's)
 
     def test_the_setup_program_takes_play(self):
         setup = (ENGINE / "builder" / "setup" / "setup.c").read_text(encoding="utf-8")

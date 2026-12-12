@@ -13,7 +13,8 @@ namespace HookshotBuilder;
 /// folder keeps).
 static class Updater
 {
-    const string Latest = "https://api.github.com/repos/Sacrappy/HeyListen/releases/latest";
+    const string Latest = "https://api.github.com/repos/Zalgon-Entertainment/KAIROS/releases/latest";
+    const string LatestDownloads = "https://github.com/Zalgon-Entertainment/KAIROS/releases/latest/download/";
     const string Asset = "HeyListenBuilder.zip";
     const string SetupAsset = "HeyListenBuilder.exe";            // (the setup, builder/setup/setup.c: a release holds it and its list)
     const string SetupList = "heylisten-setup.txt";              // (scripts/make_setup_parts.py)
@@ -38,7 +39,7 @@ static class Updater
     /// The latest release's tag, quietly (null: GitHub did not answer); a few tries, 20 s at most
     public static async Task<string?> LatestTag()
     {
-        if (BuildProfile.Local != null) return null;
+        if (BuildProfile.Local != null || Tools.Find()?.Version == null) return null;
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("HeyListenBuilder");
         for (var attempt = 0; attempt < 3; attempt++)
@@ -64,7 +65,7 @@ static class Updater
         {
             try
             {
-                var list = await http.GetStringAsync("https://github.com/Sacrappy/HeyListen/releases/latest/download/" + SetupList);
+                var list = await http.GetStringAsync(LatestDownloads + SetupList);
                 foreach (var line in list.Split('\n'))
                     if (line.StartsWith("tag ")) return line[4..].Trim();
             }
@@ -78,7 +79,8 @@ static class Updater
     /// parts that changed) and starts it with the same args; this one closes. (no args: the new builder opens as it does)
     public static async Task RunLatestSetup(MainWindow w, IEnumerable<string> args)
     {
-        if (BuildProfile.Local != null) throw new InvalidOperationException("KAIROS uses the local checkout for updates.");
+        if (BuildProfile.Local != null || Tools.Find()?.Version == null)
+            throw new InvalidOperationException("KAIROS uses the local checkout for updates.");
         var token = w.DownloadToken;
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("HeyListenBuilder");
@@ -125,7 +127,7 @@ static class Updater
             return;
         }
         // (already the new release, or just downloaded: no second download)
-        if (BuildProfile.Local != null || fetched || (tag != null && tools.Version == tag))
+        if (BuildProfile.Local != null || tools.Version == null || fetched || (tag != null && tools.Version == tag))
         {
             w.UpdateBuild(tools, folder);
             return;

@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 NAMES = [
     ("", "HOS_PROMPT_SWITCH"),
     ("Steam Deck", "HOS_PROMPT_STEAMDECK"),
+    ("Steam Controller", "HOS_PROMPT_STEAMDECK"),
+    ("Steam Controller (2026)", "HOS_PROMPT_STEAMCONTROLLER"),
     ("Steam Virtual Gamepad", "HOS_PROMPT_XBOX"),
     ("DualSense Wireless Controller", "HOS_PROMPT_PS5"),
     ("PS4 Controller", "HOS_PROMPT_PS4"),

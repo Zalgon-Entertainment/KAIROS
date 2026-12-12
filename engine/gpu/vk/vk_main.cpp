@@ -1251,10 +1251,16 @@ void window_size(uint32_t* w, uint32_t* h) {
     if (width > 0 && height > 0) *w = (uint32_t)width, *h = (uint32_t)height;
 #endif
 }
-void prepare_with_screen() {
+void prepare_with_screen(bool prepare = true) {
+    constexpr double logo_seconds = 0.8;
     prep_ended = CreateEventA(nullptr, TRUE, FALSE, nullptr);
     prep_running.store(true);
-    std::thread worker([] {
+    std::thread worker([prepare] {
+        if (!prepare) {
+            prep_finished.store(true, std::memory_order_release);
+            SetEvent(prep_ended);
+            return;
+        }
         const bool update = prepare_is_update();   // (an update, RX_VK_PREPARE_BACKGROUND=1: what the notes name now, the rest in play)
         const bool prepared = !update && prepare_run(prep_progress, false);
         if (!update && !prepared && !prepare_stopped() && state_list_pending()) state_list_run();
@@ -1311,7 +1317,7 @@ void prepare_with_screen() {
                 last_w = w, last_h = h;
             }
             if (w && h) present_image(nullptr, dev.swap_extent.width, dev.swap_extent.height, nullptr);
-            if (finished || paint_stop.load()) break;
+            if ((finished && secs >= logo_seconds) || paint_stop.load()) break;
             Sleep(33);
         }
         SetEvent(painted);
@@ -1328,9 +1334,9 @@ void prepare_with_screen() {
         if (WaitForSingleObject(prep_ended, 33) == WAIT_OBJECT_0) break;
     }
     worker.join();
-    paint_stop.store(true);
     if (WaitForSingleObject(painted, 1000) == WAIT_OBJECT_0) painter.join();
     else {   // (its present waits for the window to be seen: the game's own presents will, too)
+        paint_stop.store(true);
         logf("vk: start-up: the window is not being shown; the game starts without waiting for it");
         painter.detach();
     }
@@ -1374,6 +1380,7 @@ bool started_up() {
     if (FILE* f = fopen(skipped_path().c_str(), "rb")) {
         fclose(f);
         logf("vk: the shaders' preparation was skipped at the build: left to when each is first drawn");
+        if (!dev.offscreen && screen_wanted()) prepare_with_screen(false);
         return true;
     }
     if (precompile_wanted()) {   // (a release build, before the game: nothing to build during play)
@@ -1427,7 +1434,7 @@ bool started_up() {
         precompile_run(progress, precompile_blocking());   // (TICK-008: queued and built behind the game unless waited for)
         if (update) prepare_background();
         if (console) CloseHandle(console), console = nullptr, FreeConsole();
-    }
+    } else if (!dev.offscreen && screen_wanted()) prepare_with_screen(false);
     return true;
 }
 // (the window's surface made: the presents' own queue kept where its family can present to it, create_device)

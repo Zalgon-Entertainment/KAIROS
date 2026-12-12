@@ -189,7 +189,7 @@ int main() {
     g_fsr4 = false;
     CHECK(by.hi == 3 && by.lo == 0 && by.preset_exempt && !by.restart);
     CHECK(std::strstr(quality.help, "Frame generation") != nullptr);
-    CHECK(std::strstr(quality.help, "stay yours") != nullptr);
+    CHECK(std::strstr(quality.help, "stay as you set them") != nullptr);
     CHECK(saves > 0);
     std::puts("PASS: quality presets preserve frame generation and its row preserves the preset");
 }

@@ -3,10 +3,10 @@ After Hookshot's f12054fe5 (#569), whose method came from ProjectReLink (https:/
 GPL-3.0-or-later. The replay thread inside the back end is what limits the frame rate in heavy places, and this is its code.
 
   RX_VK_PGO=gen     the back end's own files (gpu/vk/*.cpp and suyu's texture decoders; not Eden's recompiler, sirit, Dear ImGui
-                    or zstd) count their branches. Linux only: the module links compiler-rt's profile runtime in continuous mode,
+                    or zstd) count their branches. The module links compiler-rt's profile runtime in continuous mode,
                     so the counters live in the file LLVM_PROFILE_FILE names (a pattern with %c, e.g.
                     <dir>/hookshot_vk-%p.%cprofraw) and are kept whatever way the game ends (SIGTERM, a crash, _exit).
-                    On Windows (llvm-mingw has no profile runtime) the back end is built as usual.
+                    On Windows, a link probe checks whether the selected toolchain supports an instrumented DLL.
   RX_VK_PGO=<file>  built with that merged profile, when it matches (below).
   RX_VK_PGO=0       never a profile.
   unset             <work>/hookshot_vk.profdata when there is one and it matches, else the back end as it always was.
@@ -21,6 +21,7 @@ code or data."""
 import hashlib
 import os
 import subprocess
+import tempfile
 
 PROFILE = "hookshot_vk.profdata"   # (in the work folder: OOT_WORK, by default the checkout's work/)
 STAMP_FORMAT = "hookshot_vk profile stamp 1"
@@ -57,13 +58,32 @@ def stamp_text(gpu, compiler):
     return "%s\nsources %s\ncompiler %s\n" % (STAMP_FORMAT, h.hexdigest(), compiler)
 
 
-def choose(environ, work, gpu, compiler, windows):
+def windows_profile_available(cc, link_flags, work):
+    """Check the compiler flags and link runtime with the DLL target this build uses."""
+    quiet = {"creationflags": 0x08000000} if os.name == "nt" else {}
+    try:
+        with tempfile.TemporaryDirectory(prefix="vk-profile-", dir=work) as directory:
+            dll = os.path.join(directory, "probe.dll")
+            result = subprocess.run(
+                [cc, *link_flags, *GEN_FLAGS, "-Werror=unused-command-line-argument", "-shared", "-x", "c", "-", "-o", dll],
+                input=b"__declspec(dllexport) int profile_probe(int n) { return n > 0 ? n : 0; }\n",
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, **quiet,
+            )
+            return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def choose(environ, work, gpu, compiler, windows, windows_link_check=None):
     """(compile flags for the back end's own files, link flags for the module, the line the build prints). compiler: a
     callable giving the compiler's --version line, called only when there is a profile to check"""
     mode = environ.get("RX_VK_PGO", "")
     if mode == "gen":
         if windows:
-            return [], [], ("the Vulkan back end: RX_VK_PGO=gen is Linux only (llvm-mingw has no profile runtime): built as usual")
+            if windows_link_check is None:
+                return [], [], "the Vulkan back end: RX_VK_PGO=gen will check the Windows profile runtime during the build"
+            if not windows_link_check():
+                return [], [], "the Vulkan back end: RX_VK_PGO=gen could not link the selected Windows profile runtime: built as usual"
         return list(GEN_FLAGS), list(GEN_LINK), ("the Vulkan back end: counting its branches for a profile (RX_VK_PGO=gen; in a run, "
                                                  "LLVM_PROFILE_FILE=<dir>/hookshot_vk-%p.%cprofraw, then scripts/vk_profile.py merge)")
     if mode in ("0", "off"):

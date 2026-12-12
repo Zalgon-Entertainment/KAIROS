@@ -239,7 +239,7 @@ int hos_crash_names_start(void) {
     started = 1;
     char dir[1024], path[1200];
     if (!module_dir(dir, sizeof dir)) return 0;
-    static const char *const exe_names[] = {"HeyListen.sym", "hookshot.sym"};
+    static const char *const exe_names[] = {"KAIROS.sym", "HeyListen.sym", "hookshot.sym"};
     for (size_t i = 0; i < sizeof exe_names / sizeof exe_names[0]; i++)
         if (join(path, sizeof path, dir, exe_names[i]) && load_table(HOS_CRASH_NAMES_EXE, path)) break;
     if (join(path, sizeof path, dir, "hookshot_vk.sym")) load_table(HOS_CRASH_NAMES_VK, path);

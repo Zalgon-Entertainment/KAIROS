@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Sacrappy
 
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using Path = System.Windows.Shapes.Path;
 using System.Text.RegularExpressions;
@@ -21,6 +22,11 @@ public partial class MainWindow : Window
 {
     const long NeededBytes = 45L << 30;   // (measured 2026-11-09: the game data 24.4 GB, the shader caches ~8 GB, the game 0.4 GB, the build files ~5 GB at their peak; the rest headroom)
     Language lang = Strings.Default();
+    SetupLocale setupLocale = SetupLocale.Default();
+    SetupHardware? hardware;
+    string SetupText(string german, string english) => setupLocale.Text(german, english);
+    string SetupFormat(string german, string english, params object[] values) =>
+        string.Format(setupLocale.Culture, SetupText(german, english), values);
     string T(S s) => (int)s < lang.Text.Length ? lang.Text[(int)s] : Strings.All[0].Text[(int)s];
 
     readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -51,12 +57,17 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         OutPath.Text = BuildProfile.Local?.OutputDirectory ??
-            System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Games", "KAIROS");
+            SetupHardware.DefaultInstall(NeededBytes);
         LanguageBox.ItemsSource = Strings.All;
         LanguageBox.SelectedItem = lang;
         WorkerBox.ItemsSource = BuildWorkers.Choices(Environment.ProcessorCount);
         WorkerBox.SelectedIndex = 0;
+        SetupLanguage.ItemsSource = SetupLocale.Choices;
+        SetupLanguage.SelectedItem = setupLocale;
+        WorkerBox.SelectionChanged += (_, _) => ShowHardware();
         clock.Tick += (_, _) => Tick();
         Drop += Dropped;
         SourceInitialized += (_, _) =>
@@ -68,14 +79,7 @@ public partial class MainWindow : Window
             }
         };
         Loaded += (_, _) => Start();
-        var tools = Tools.Find();
-        ToolsNote.Text = (BuildProfile.Local != null, tools != null) switch
-        {
-            (true, true) => "KAIROS uses the local checkout and its configured build tools.",
-            (true, false) => "KAIROS could not find the local checkout. Keep this builder in its published folder.",
-            (false, true) => "Build tools installed and verified by setup.",
-            _ => "Build tools are missing. Setup can download them again."
-        };
+        ApplySetupText();
         SetStep(0);
         Refresh();
     }
@@ -112,18 +116,94 @@ public partial class MainWindow : Window
             return;
         }
         SplashText.Text = "Looking for your game files…";
-        var found = await Task.Run(Finder.FindDumps);
+        var hardwareTask = Task.Run(SetupHardware.Detect);
+        var previewMode = Environment.GetEnvironmentVariable("HOOKSHOT_UI_PREVIEW");
+        var found = previewMode == "setup" ? new List<Dump>() : await Task.Run(Finder.FindDumps);
         dumps.AddRange(found);
+        hardware = await hardwareTask;
+        ShowHardware();
         SplashText.Text = found.Count switch { 0 => "No game files found yet", 1 => "Found 1 game file", _ => $"Found {found.Count} game files" };
         var wait = 1700 - (int)started.ElapsedMilliseconds;
         if (wait > 0) await Task.Delay(wait);
         ApplySettings();
         FillDumps();
         ShowMain();
-        if (Environment.GetEnvironmentVariable("HOOKSHOT_UI_PREVIEW") is { Length: > 0 } preview) { Preview(preview); return; }
+        if (previewMode is { Length: > 0 }) { Preview(previewMode); return; }
         CheckAll();
         latestTag = Environment.GetEnvironmentVariable("HOOKSHOT_LATEST_TAG") is { Length: > 0 } fake ? (fake == "none" ? null : fake) : await Updater.LatestTag();
         RefreshMode();
+    }
+
+    void SetupLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SetupLanguage.SelectedItem is not SetupLocale locale || setupLocale == locale) return;
+        setupLocale = locale;
+        ApplySetupText();
+        SetStep(0);
+        FillDumps();
+        Refresh();
+    }
+
+    void ApplySetupText()
+    {
+        FilesPage.FlowDirection = setupLocale.RightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        FoundLabel.Text = SetupText("Quelldatei", "Source file");
+        BrowseButton.Content = SetupText(".nup auswählen", "Choose .nup");
+        DropNote.Text = SetupText("Datei hierher ziehen", "Drag a file here");
+        InstallLabel.Text = SetupText("Spielordner", "Install folder");
+        ChangeButton.Content = SetupText("Ändern", "Change");
+        LanguageLabel.Text = SetupText("Spielsprache", "Game language");
+        AdvancedSetup.Header = SetupText("Build-Optionen", "Build options");
+        WorkChange.Content = SetupText("Arbeitsordner ändern", "Change workspace");
+        WorkReset.Content = SetupText("Automatisch wählen", "Use automatic");
+        WorkerLabel.Text = SetupText("Compiler parallel", "Parallel compilers");
+        PrepareTick.Content = SetupText("Shader vorab vorbereiten", "Prepare shaders during setup");
+        DlssTick.Content = SetupText("NVIDIA DLSS einbinden", "Include NVIDIA DLSS");
+        FsrTick.Content = SetupText("AMD FSR 4 einbinden", "Include AMD FSR 4");
+        LicenseNote.Text = SetupText("Optionale Downloads. KAIROS fragt vor dem Download nach deiner Zustimmung.",
+                                     "Optional downloads. KAIROS asks for your consent before downloading either.");
+        CodeModsTick.Content = SetupText("Patches aus dem Mods-Ordner anwenden", "Apply code patches from the mods folder");
+        ModsListButton.Content = SetupText("Patches ansehen", "View patches");
+        OtherWays.Content = SetupText("romfs- und exefs-Ordner wählen", "Use romfs / exefs folders");
+        HardwareTitle.Text = SetupText("Dein PC", "This PC");
+        var tools = Tools.Find();
+        var missing = tools == null ? null : BuildProfile.Local?.MissingTool();
+        ToolsNote.Text = tools == null
+            ? SetupText("Build-Umgebung fehlt. Öffne den Builder aus dem Setup-Ordner.", "Open the builder from its setup folder to find its build tools.")
+            : missing == null ? SetupText("Build-Umgebung gefunden", "Build environment found")
+            : SetupText($"Build-Werkzeug fehlt: {System.IO.Path.GetFileName(missing)}", $"Build tool missing: {System.IO.Path.GetFileName(missing)}");
+        ToolsNote.ToolTip = missing;
+        ShowHardware();
+    }
+
+    void ShowHardware()
+    {
+        if (hardware is not { } pc)
+        {
+            HardwareGpu.Text = SetupText("Hardware wird geprüft …", "Detecting hardware…");
+            return;
+        }
+        HardwareGpu.Text = pc.Gpu?.Name ?? SetupText("Grafikkarte unbekannt", "Graphics adapter unavailable");
+        HardwareVram.Text = pc.Gpu is { Vram: > 0 } card ? $"{card.Vram / (double)SetupHardware.GiB:0.#} GiB VRAM"
+            : SetupText("Geteilter oder unbekannter Grafikspeicher", "Shared or unknown graphics memory");
+        HardwareCpu.Text = pc.Cpu;
+        HardwareRam.Text = SetupFormat("{0} CPU-Threads und {1:0.#} GiB RAM", "{0} CPU threads and {1:0.#} GiB RAM",
+                                       pc.ProcessorCount, pc.Ram / (double)SetupHardware.GiB);
+        var manual = WorkerBox.SelectedItem as int?;
+        var workers = manual ?? SetupHardware.WorkerOverride();
+        HardwareWorkers.Text = workers is int n
+            ? manual.HasValue ? SetupFormat("{0} Compiler manuell gewählt", "{0} compilers selected manually", n)
+                              : SetupFormat("Automatisch bis zu {0} Compiler gleichzeitig", "Automatically up to {0} compilers at once", n)
+            : SetupText("Compilerzahl aus der Build-Umgebung", "Compiler count from the build environment");
+        HardwareAdvice.Text = !SetupHardware.SupportsAvx2
+            ? SetupText("AVX2 fehlt. Dieser KAIROS-Build benötigt eine AVX2-fähige CPU.", "This KAIROS build requires a CPU with AVX2.")
+            : pc.Gpu is { Vendor: 0x10de } gpu && gpu.Name.Contains("RTX", StringComparison.OrdinalIgnoreCase)
+                ? SetupText("RTX erkannt. DLSS ist in den Build-Optionen verfügbar.", "RTX detected. DLSS is available in Build options.")
+                : pc.Gpu is { Vendor: 0x1002 }
+                    ? SetupText("AMD erkannt. FSR 4 ist optional. Der Treiber meldet beim Start, ob es verfügbar ist.",
+                                "AMD detected. FSR 4 can be included. The driver reports support when KAIROS starts.")
+                    : SetupText("Vulkan-Kompatibilität wird geprüft, wenn die Shader vorbereitet werden.",
+                            "Vulkan compatibility is checked during shader preparation.");
     }
 
     // ================= what the button does: build, update the game, play it, or get the newer builder =================
@@ -175,41 +255,40 @@ public partial class MainWindow : Window
         switch (mode)
         {
             case Mode.UpdateGame:
-                FilesTitle.Text = "Update available";
-                FilesSub.Text = $"HeyListen {updateTarget} is available. Your game is {game}: Update builds it again from the game files kept in " +
-                                "its folder, compiling only what changed.";
-                BuildButton.Content = "Update";
+                FilesTitle.Text = SetupText("Update verfügbar", "Update available");
+                FilesSub.Text = SetupText($"Version {updateTarget} ist verfügbar. Installiert ist {game}. Das Update verwendet die Spieldateien im Spielordner.",
+                                          $"Version {updateTarget} is available. You have {game}. The update uses the game files in the install folder.");
+                BuildButton.Content = SetupText("Aktualisieren", "Update");
                 break;
             case Mode.Rebuild:
-                FilesTitle.Text = "Build again with your choices";
-                FilesSub.Text = $"{game} is the latest version, but your game was not built this way. Rebuild builds it again " +
-                                $"{string.Join(" and ", rebuildChanges)}, from the game files kept in its folder. The game is translated again, " +
-                                "so it takes a while.";
-                BuildButton.Content = "Rebuild";
+                FilesTitle.Text = SetupText("Mit diesen Optionen neu erstellen", "Rebuild with these options");
+                FilesSub.Text = SetupText("KAIROS verwendet die vorhandenen Spieldateien im Spielordner. Die Erstellung kann einige Zeit dauern.",
+                                          "KAIROS uses the existing game files in your install folder. The build may take a while.");
+                BuildButton.Content = SetupText("Neu erstellen", "Rebuild");
                 break;
             case Mode.FetchFsr:
-                FilesTitle.Text = "AMD FSR 4 needs one more file";
-                FilesSub.Text = $"{game} is the latest version and has AMD FSR 4, but not AMD's frame generation file (about 35 MB), which was added " +
-                                "later. Get the file downloads it from AMD, under the AMD license you accepted, into your game folder. " +
-                                "The game is not built again.";
-                BuildButton.Content = "Get the file";
+                FilesTitle.Text = SetupText("AMD-Frame-Generation ergänzen", "Add AMD frame generation");
+                FilesSub.Text = SetupText("Das Setup lädt die zusätzliche Datei für Frame Generation von AMD in den Spielordner. Der Download ist etwa 35 MB groß.",
+                                          "Setup downloads the additional frame generation file from AMD into the install folder. The download is about 35 MB.");
+                BuildButton.Content = SetupText("Datei laden", "Get the file");
                 break;
             case Mode.UpToDate:
-                FilesTitle.Text = "Your game is up to date";
-                FilesSub.Text = latestTag == null
-                    ? $"Your game is {game}, as this builder. GitHub did not answer, so newer versions could not be checked."
-                    : $"{game} is the latest version. Pick game files below only to build it again from scratch.";
-                BuildButton.Content = "Play";
+                FilesTitle.Text = SetupText("KAIROS ist spielbereit", "KAIROS is ready to play");
+                FilesSub.Text = SetupText($"Installierte Version {game}. Wähle eine .nup, wenn du KAIROS erneut erstellen möchtest.",
+                                          $"Installed version {game}. Choose a .nup if you want to build KAIROS again.");
+                BuildButton.Content = SetupText("Spielen", "Play");
                 break;
             case Mode.UpdateBuilder:
-                FilesTitle.Text = "Build your game";
-                FilesSub.Text = $"HeyListen Builder {latestTag} is available (this one is {builder}): update it first, then build.";
-                BuildButton.Content = "Update builder";
+                FilesTitle.Text = SetupText("Setup-Update verfügbar", "Setup update available");
+                FilesSub.Text = SetupText($"Installiere Setup {latestTag}, bevor du KAIROS erstellst. Deine Setup-Version ist {builder}.",
+                                          $"Install setup {latestTag} before building KAIROS. Your setup version is {builder}.");
+                BuildButton.Content = SetupText("Setup aktualisieren", "Update setup");
                 break;
             default:
-                FilesTitle.Text = "Build your game";
-                FilesSub.Text = "Pick your game files and where the game goes. KAIROS does the rest, once.";
-                BuildButton.Content = "Build the game";
+                FilesTitle.Text = SetupText("KAIROS einrichten", "Set up KAIROS");
+                FilesSub.Text = SetupText("Wähle deine .nup und den Spielordner. KAIROS erstellt den Port lokal auf diesem PC.",
+                                          "Choose your own .nup and a destination. KAIROS builds the port here on this PC.");
+                BuildButton.Content = SetupText("KAIROS erstellen", "Build KAIROS");
                 break;
         }
         BuildButton.IsEnabled = mode != Mode.Build || (SourceReady && OutPath.Text.Length > 2);
@@ -392,11 +471,6 @@ public partial class MainWindow : Window
     {
         var forever = RepeatBehavior.Forever;
         var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-        HaloScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.04, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = forever, EasingFunction = ease });
-        HaloScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.04, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = forever, EasingFunction = ease });
-        Halo.BeginAnimation(OpacityProperty, new DoubleAnimation(0.6, 1, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = forever, EasingFunction = ease });
-        BobLift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, -6, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = forever, EasingFunction = ease });
-        BobTurn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(-4, 2, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = forever, EasingFunction = ease });
         Sweep.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-88, 208, TimeSpan.FromSeconds(1.2)) { RepeatBehavior = forever, EasingFunction = ease });
     }
 
@@ -416,10 +490,7 @@ public partial class MainWindow : Window
 
     void StopSplash()
     {
-        foreach (var (o, p) in new (Animatable, DependencyProperty)[] { (HaloScale, ScaleTransform.ScaleXProperty), (HaloScale, ScaleTransform.ScaleYProperty),
-                     (BobLift, TranslateTransform.YProperty), (BobTurn, RotateTransform.AngleProperty), (Sweep, TranslateTransform.XProperty) })
-            o.BeginAnimation(p, null);
-        Halo.BeginAnimation(OpacityProperty, null);
+        Sweep.BeginAnimation(TranslateTransform.XProperty, null);
     }
 
     // ================= the step pill: Game files > Build > Play =================
@@ -427,7 +498,7 @@ public partial class MainWindow : Window
     void SetStep(int on)
     {
         StepItems.Children.Clear();
-        var names = new[] { "Game files", "Build", "Play" };
+        var names = new[] { SetupText("Dateien", "Files"), SetupText("Erstellen", "Build"), SetupText("Spielen", "Play") };
         for (var i = 0; i < names.Length; i++)
         {
             if (i > 0)
@@ -447,12 +518,12 @@ public partial class MainWindow : Window
                 inner.Children.Add(tick);
             }
             inner.Children.Add(text);
-            var pill = new Border { Height = 30, CornerRadius = new CornerRadius(15), Padding = done ? new Thickness(4, 0, 14, 0) : new Thickness(14, 0, 14, 0), Child = inner };
+            var pill = new Border { Height = 30, Padding = done ? new Thickness(4, 0, 14, 0) : new Thickness(14, 0, 14, 0), Child = inner };
             if (i == on)
             {
-                text.Foreground = Brushes.White;
-                pill.Background = new LinearGradientBrush(Color.FromRgb(0x4B, 0x70, 0xF0), Color.FromRgb(0x35, 0x57, 0xD6), 90);
-                pill.Effect = new DropShadowEffect { Color = Color.FromRgb(0x3D, 0x63, 0xE6), BlurRadius = 18, ShadowDepth = 6, Direction = 270, Opacity = 0.6 };
+                text.Foreground = (Brush)FindResource("BrandInk");
+                pill.BorderBrush = (Brush)FindResource("Brand");
+                pill.BorderThickness = new Thickness(0, 0, 0, 1);
             }
             StepItems.Children.Add(pill);
         }
@@ -483,7 +554,8 @@ public partial class MainWindow : Window
         {
             DumpList.Children.Add(new TextBlock
             {
-                Text = "No .nup files in Downloads, Desktop, Documents or the top folders of your drives. Browse to yours, or drop it on this window.",
+                Text = SetupText("Noch keine .nup ausgewählt. Wähle deine Datei, um ihre Version zu prüfen.",
+                                 "Select your own .nup to check its version and continue."),
                 Style = (Style)FindResource("Note"), Margin = new Thickness(16, 14, 16, 14),
             });
             return;
@@ -493,7 +565,10 @@ public partial class MainWindow : Window
             var d = dumps[i];
             if (i > 0) DumpList.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("GlassLine") });
             var name = new TextBlock { Text = System.IO.Path.GetFileName(d.Path), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-            var meta = new TextBlock { Text = $"{d.Where} · {Finder.Size(d.Size)} · {Finder.Ago(d.Modified)}", Style = (Style)FindResource("Faint") };
+            var culture = setupLocale.Culture;
+            var size = (d.Size / (double)SetupHardware.GiB).ToString("0.#", culture);
+            var date = d.Modified.ToString("d MMM yyyy", culture);
+            var meta = new TextBlock { Text = $"{size} GiB · {date}", Style = (Style)FindResource("Faint") };
             var texts = new StackPanel { Children = { name, meta }, Margin = new Thickness(0, 0, 12, 0) };
             // (issue 563: "Can't be read" said why only in the chip's tooltip, which players did not find; the reason is in the row)
             if (checks.TryGetValue(d.Path, out var why) && why is { Ok: false } && !why.Value.Text.StartsWith("This is build"))
@@ -514,10 +589,10 @@ public partial class MainWindow : Window
     Border Chip(string path)
     {
         checks.TryGetValue(path, out var c);
-        var (text, brush) = c == null ? ("Checking…", "InkFaint")
-            : c.Value.Ok ? ("✓ Supported version", "Go")
-            : c.Value.Text.StartsWith("This is build") ? ("Not the supported version", "Warn")
-            : ("Can't be read", "Bad");
+        var (text, brush) = c == null ? (SetupText("Wird geprüft …", "Checking…"), "InkFaint")
+            : c.Value.Ok ? (SetupText("Kompatibel", "Compatible"), "Go")
+            : c.Value.Text.StartsWith("This is build") ? (SetupText("Andere Version", "Different version"), "Warn")
+            : (SetupText("Datei nicht lesbar", "File unreadable"), "Bad");
         var chip = new Border { Style = (Style)FindResource("Chip"), Child = new TextBlock { Text = text, FontSize = 12, Foreground = (Brush)FindResource(brush), VerticalAlignment = VerticalAlignment.Center } };
         if (c is { Ok: false }) chip.ToolTip = c.Value.Text;
         if (c is { Ok: true }) chip.Background = (Brush)FindResource("GoSoft");
@@ -534,7 +609,7 @@ public partial class MainWindow : Window
         {
             checks[d.Path] = null;
             FillDumps();
-            var r = await Runner.Check(tools, new[] { "--check", "--nup", d.Path });
+            var r = await Runner.Check(tools, new[] { "--check", "--nup", d.Path, "--work", Storage.Work });
             checks[d.Path] = r;
             if (!r.Ok && r.Text.Contains("antivirus", StringComparison.OrdinalIgnoreCase))
             {
@@ -589,14 +664,14 @@ public partial class MainWindow : Window
         {
             var root = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(OutPath.Text))!;
             var free = new DriveInfo(root).AvailableFreeSpace;
-            SpaceBar.Value = Math.Min(1, NeededBytes / (double)Math.Max(1, free));
-            SpaceBar.Foreground = (Brush)FindResource(free >= NeededBytes ? "Go" : "Bad");
-            SpaceText.Text = $"Needs 45 GB · {root.TrimEnd('\\')} has {free >> 30} GB free";
-            SpaceText.Foreground = (Brush)FindResource(free >= NeededBytes ? "InkSoft" : "Bad");
+            var drive = root.TrimEnd('\\');
+            SpaceText.Text = SetupFormat("{0:0.#} GiB frei auf {1}. Richtwert 45 GiB.",
+                                         "{0:0.#} GiB free on {1}. Allow 45 GiB for setup.", free / (double)SetupHardware.GiB, drive);
+            SpaceText.Foreground = (Brush)FindResource(free >= NeededBytes ? "InkSoft" : "Warn");
         }
         catch (Exception)
         {
-            SpaceText.Text = "Needs 45 GB";
+            SpaceText.Text = SetupText("Speicherplatz am Ziel nicht ermittelbar.", "Destination space unavailable.");
         }
         RefreshMode();
     }
@@ -614,7 +689,7 @@ public partial class MainWindow : Window
 
     void BrowseNup(object sender, RoutedEventArgs e)
     {
-        var d = new OpenFileDialog { Filter = "Game file (*.nup)|*.nup", Title = "Choose your game file" };
+        var d = new OpenFileDialog { Filter = SetupText("Spieldatei (*.nup)|*.nup", "Game file (*.nup)|*.nup"), Title = SetupText("Deine .nup auswählen", "Choose your .nup") };
         if (d.ShowDialog(this) == true) AddDump(d.FileName, "Chosen");
     }
 
@@ -654,11 +729,12 @@ public partial class MainWindow : Window
         return d.ShowDialog() == true ? d.FolderName : null;
     }
 
-    void BrowseOut(object sender, RoutedEventArgs e) => OutPath.Text = PickFolder("Choose where the game goes") ?? OutPath.Text;
+    void BrowseOut(object sender, RoutedEventArgs e) => OutPath.Text =
+        PickFolder(SetupText("Spielordner auswählen", "Choose the game folder")) ?? OutPath.Text;
 
     void BrowseWork(object sender, RoutedEventArgs e)
     {
-        if (PickFolder("Choose where KAIROS keeps its build files") is not { } picked) return;
+        if (PickFolder(SetupText("Arbeitsordner auswählen", "Choose the build workspace")) is not { } picked) return;
         ChangeWork(picked);
     }
 
@@ -679,22 +755,28 @@ public partial class MainWindow : Window
     {
         if (WorkNote == null) return;
         var work = Storage.Work;
-        WorkReset.Visibility = Storage.WorkChosen ? Visibility.Visible : Visibility.Collapsed;
-        WorkNote.Text = Storage.KeepBuildFiles
-            ? $"Build files: about {Storage.Gb(Storage.BuildFilesBytes)}, kept in {work} so that updates are quick (HOOKSHOT_KEEP_BUILD_FILES)."
-            : $"Build files: about {Storage.Gb(Storage.BuildFilesBytes)} in {work} while it builds; when the game is ready about 1 GB stays (the compiled code) so that updates compile only what changed.";
+        WorkReset.Visibility = Storage.WorkIsManual ? Visibility.Visible : Visibility.Collapsed;
+        WorkNote.Text = SetupFormat("Arbeitsordner {0}. Plane etwa 4 GiB für Build-Dateien ein.",
+                                    "Workspace {0}. Allow about 4 GiB for build files.", work);
         WorkNote.Foreground = (Brush)FindResource("InkSoft");
         try
         {
             var root = System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(work))!;
             var free = new DriveInfo(root).AvailableFreeSpace;
+            var volume = root.TrimEnd('\\');
+            AboutText.Text = SetupFormat("Build-Dateien auf {0}. {1:0.#} GiB frei.",
+                                         "Build workspace on {0} with {1:0.#} GiB free.", volume, free / (double)SetupHardware.GiB);
             if (free < Storage.BuildFilesBytes)
             {
-                WorkNote.Text += $" {root.TrimEnd('\\')} has only {Storage.Gb(free)} free.";
+                WorkNote.Text += SetupText($" Auf {root.TrimEnd('\\')} sind {Storage.Gb(free)} frei.",
+                                           $" {root.TrimEnd('\\')} has {Storage.Gb(free)} free.");
                 WorkNote.Foreground = (Brush)FindResource("Bad");
             }
         }
-        catch (Exception) { }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            AboutText.Text = SetupText("Freier Platz im Arbeitsordner unbekannt.", "Free workspace space unavailable.");
+        }
     }
 
     void LanguageChanged(object sender, SelectionChangedEventArgs e)
@@ -897,7 +979,7 @@ public partial class MainWindow : Window
     void Run(Tools tools, List<string> args, bool keepRows = false, bool dlss = false)
     {
         int? workers;
-        try { workers = BuildWorkers.Selected(WorkerBox.SelectedItem); }
+        try { workers = BuildWorkers.Selected(WorkerBox.SelectedItem) ?? SetupHardware.WorkerOverride(); }
         catch (ArgumentException e)
         {
             MessageBox.Show(this, e.Message, "KAIROS");

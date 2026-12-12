@@ -53,7 +53,8 @@ STATIC_AT = 24
 # where the game keeps a code's glyph drawn: a new icon is drawn anew, never an old one shown
 BIND_BASE = 0xF000
 WIDE = 1.6   # (how much wider than the game's icon a wide Kenney icon may be)
-ALL_FACES = ["switch"] + list(FACES) + ["keyboard"]   # (HOS_PROMPT_*: the keyboard last, nx2/prompt_keys.py)
+FONT_FACES = ["switch"] + [face for face in FACES if face != "steamcontroller"] + ["keyboard"]
+ALL_FACES = FONT_FACES + ["steamcontroller"]   # (HOS_PROMPT_*: preserve every existing selection)
 # the HOS_PAD_* inputs (gpu/vk/vk_api.h), in order
 PADS = ["south", "east", "west", "north", "back", "guide", "start", "lstick", "rstick", "lshoulder", "rshoulder", "up", "down", "left",
         "right", "ltrigger", "rtrigger"]
@@ -293,9 +294,11 @@ PICTURE_BUTTONS = {"east": (869, 227, 31), "south": (800, 286, 31), "north": (80
 # part of the pad input bound to it: one line per pad input, chosen by the controls; a face button or the d-pad: a frame round the
 # group, as the game's round its face buttons, the label's icon telling which) or a pad input (fixed: the sticks)
 GUIDES = ("ControllerGuide_Pro_00", "ControllerGuide_Pro_01")
+ARTWORK_GUIDES = GUIDES + ("ControllerGuide_Pro_02", "ControllerGuide_Pro_03", "ControllerGuide_Pro_04")
 GUIDE_SCALE, GUIDE_AT, BARS = 1.1136, (131.3, 462.6), (147, 1407)
 GUIDE_LINES = [(0, 0, 333, "zl"), (1, 0, 561, "minus"), (0, 0, 667, "lstick"), (0, 1, 558, "plus"), (0, 1, 713, "a"),
                (0, 1, 1225, "rstick")]
+ARTWORK_GUIDE_LINES = GUIDE_LINES + [(2, 1, 333, "zr"), (3, 0, 1017, "dpad"), (4, 0, 447, "l"), (4, 1, 447, "r")]
 
 
 def bntx_textures(b):
@@ -753,6 +756,8 @@ def guide_layers(game, face):
     Switch face: the game's), and {texture: [(Switch button, {pad input: its line})]}"""
     from PIL import Image, ImageChops, ImageFilter
     where, size = parts(face), game[0].size
+    extended = len(game) == len(ARTWORK_GUIDES)
+    lines = ARTWORK_GUIDE_LINES if extended else GUIDE_LINES
     keep = []   # (the game's bars, or on the Switch face all the game's but the lines that move)
     for im in game:
         k = Image.new("L", size, 0)
@@ -762,31 +767,44 @@ def guide_layers(game, face):
             k.paste(im.crop((0, 0, BARS[0], size[1])), (0, 0))
             k.paste(im.crop((BARS[1], 0, size[0], size[1])), (BARS[1], 0))
         keep.append(k)
-    for tx, bar, row, end in GUIDE_LINES:   # (the lines that stay first: those that move keep off them)
+    placed = Image.new("L", size, 0)
+    for tx, bar, row, end in lines:   # (the lines that stay first: those that move keep off them)
         if end not in SW and face != "switch":
-            keep[tx] = ImageChops.lighter(keep[tx], guide_line(size, bar, row, where, end, keep[tx]))
+            stays = ImageChops.lighter(placed, keep[tx]) if extended else keep[tx]
+            if end == "dpad":
+                fixed = guide_frame(size, bar, row, where, GUIDE_GROUPS[1], stays)
+            else:
+                fixed = guide_line(size, bar, row, where, end, stays)
+            keep[tx] = ImageChops.lighter(keep[tx], fixed)
+            if extended:
+                placed = ImageChops.lighter(placed, fixed)
     moving = {}
-    for tx, bar, row, end in GUIDE_LINES:
+    for tx, bar, row, end in lines:
         if end not in SW:
             continue
-        stays, frames = keep[tx], {}
+        stays = ImageChops.lighter(placed, keep[tx]) if extended else keep[tx]
+        frames = {}
         for group in GUIDE_GROUPS:
             if all(p in where for p in group):
                 im = guide_frame(size, bar, row, where, group, stays)
                 frames.update((p, im) for p in group)
-        lines = {pad: frames.get(pad) or (frames["south"] if end == GUIDE_FACE and "south" in frames else
-                                          guide_line(size, bar, row, where, pad, stays)) for pad in PADS if pad in where}
+        alternatives = {pad: frames.get(pad) or (frames["south"] if end == GUIDE_FACE and "south" in frames else
+                                                 guide_line(size, bar, row, where, pad, stays)) for pad in PADS if pad in where}
         if face == "switch":   # (the game's own line where the pad input's is hookshot's default's: taken out of what stays)
-            own = lines[DEFAULT[SW[end]]]
+            own = alternatives[DEFAULT[SW[end]]]
             around = Image.new("L", size, 0)
             grown = own.filter(ImageFilter.MaxFilter(25 if DEFAULT[SW[end]] in sum(GUIDE_GROUPS, ()) else 15))
             around.paste(grown.crop((BARS[0] + 1, 0, BARS[1], size[1])), (BARS[0] + 1, 0))
             game_own = ImageChops.multiply(game[tx], around)
-            for pad, im in lines.items():
+            for pad, im in alternatives.items():
                 if im is own:
-                    lines[pad] = game_own
+                    alternatives[pad] = game_own
             keep[tx] = ImageChops.subtract(keep[tx], around)
-        moving.setdefault(tx, []).append((end, lines))
+        if extended:
+            normal = alternatives.get(DEFAULT[SW[end]])
+            if normal is not None:
+                placed = ImageChops.lighter(placed, normal)
+        moving.setdefault(tx, []).append((end, alternatives))
     return keep, moving
 
 
@@ -796,10 +814,13 @@ def guide_layers_of(b, tex, face):
     from PIL import Image, ImageChops
     if not parts(face):
         return []
-    game = [decode(b, tex[n]) for n in GUIDES]
+    has_artwork = (face != "switch" and override(face, "Controller_Pro.png")
+                   and override(face, "Controller_Pro.parts.json"))
+    names = ARTWORK_GUIDES if has_artwork and all(name in tex for name in ARTWORK_GUIDES) else GUIDES
+    game = [decode(b, tex[name]) for name in names]
     keep, moving = guide_layers(game, face)
     layers = []
-    for tx, name in enumerate(GUIDES):
+    for tx, name in enumerate(names):
         box = Image.new("L", game[tx].size, 0)   # (every place a line is or may be)
         for im in [game[tx], keep[tx]] + [im for _, lines in moving.get(tx, []) for im in lines.values()]:
             box = ImageChops.lighter(box, im)
@@ -1002,12 +1023,12 @@ def main():
         print("prompts: the ocarina's hint keeps the game's spacing (its layout is not the one known)", file=sys.stderr)
     faces = a.faces.split(",")
     if faces != ALL_FACES[:len(faces)]:
-        raise SystemExit("prompts: --faces must be the Switch, then prompt_faces.FACES in their order, then the keyboard (HOS_PROMPT_*)")
+        raise SystemExit("prompts: --faces must follow ALL_FACES (HOS_PROMPT_*)")
     try:   # (the keyboard face's word keys are set in the game's own bold font; without it, Kenney's keys)
         label = unwrap(read_zs(a.romfs, prompt_keys.LABEL_FONT, dictionary))[1]
     except OSError:
         label = None
-    plain, widths = faces_font(otf, faces, label)
+    plain, widths = faces_font(otf, [face for face in faces if face in FONT_FACES], label)
     font = wrap(key, plain)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "External.bfotf"), "wb") as f:
@@ -1015,7 +1036,7 @@ def main():
     for face in faces:
         d = os.path.join(a.out, face)
         os.makedirs(d, exist_ok=True)
-        if hint:
+        if hint and face != "steamcontroller":   # The runtime uses the Deck's hints for the same glyphs.
             write_hint(os.path.join(d, "hint.bin"), widths[face], hint)
         if textures and face != "keyboard":   # (the keyboard's: the Switch's textures, and the notes below)
             layers = face_layers(textures, tex, face, otf)

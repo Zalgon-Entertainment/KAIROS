@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Sacrappy
 
-"""The Insert menu's Rumble strength row (Controls): Off, 25% to 150% in steps of 25, stopping at its ends.
+"""The Insert menu's Rumble strength row (Controls): Off, 25% to 300% in steps of 25, stopping at its ends.
 
 gpu/vk/vk_menu.cpp's row, set_row (the arrows, Enter and a click on the value) and the ini's snap to the row's steps are
 compiled from the source with stubs and run: one step below Off stays Off, one above 150% stays 150%, however it is
@@ -102,32 +102,32 @@ int step_output_choice(int id, int dir) { return id + dir; }
 void arrow(Row& r, bool right) { %(arrow)s }
 int main() {
     Row r = {TAB_CONTROLS, "Rumble strength", &opts.rumble, %(lo)s, %(hi)s, %(step)s, nullptr, nullptr%(exempt)s};
-    CHECK(r.lo == 0 && r.hi == 150 && r.step == 25);
+    CHECK(r.lo == 0 && r.hi == 300 && r.step == 25);
     CHECK(opts.rumble == 100);
     CHECK(!std::strcmp(ini_key(r), "rumble_strength"));
     opts.preset = 3;
-    /* the arrows (and clicks): Off stays Off, 150%% stays 150%% */
+    /* the arrows (and clicks) stop at Off and 300%% */
     opts.rumble = 0;
     arrow(r, false);
     CHECK(opts.rumble == 0);
     arrow(r, true);
     CHECK(opts.rumble == 25);
-    for (int i = 0; i < 10; i++) arrow(r, true);
-    CHECK(opts.rumble == 150);
+    for (int i = 0; i < 14; i++) arrow(r, true);
+    CHECK(opts.rumble == 300);
     arrow(r, false);
-    CHECK(opts.rumble == 125);
-    for (int i = 0; i < 10; i++) arrow(r, false);
+    CHECK(opts.rumble == 275);
+    for (int i = 0; i < 14; i++) arrow(r, false);
     CHECK(opts.rumble == 0);
-    set_row(r, 175, 1);
-    CHECK(opts.rumble == 150);
+    set_row(r, 325, 1);
+    CHECK(opts.rumble == 300);
     set_row(r, -25, -1);
     CHECK(opts.rumble == 0);
     /* it is a control: the quality preset stays */
     CHECK(opts.preset == 3 && presets == 0 && saves > 0);
     /* an ini's value: on the steps, within the range */
-    static const int in[] = {-10, 0, 12, 13, 60, 63, 100, 137, 138, 150, 151, 999};
-    static const int out[] = {0, 0, 0, 25, 50, 75, 100, 125, 150, 150, 150, 150};
-    for (int i = 0; i < 12; i++) CHECK(rumble_step(in[i]) == out[i]);
+    static const int in[] = {-10, 0, 12, 13, 60, 63, 100, 137, 138, 150, 151, 200, 288, 999};
+    static const int out[] = {0, 0, 0, 25, 50, 75, 100, 125, 150, 150, 150, 200, 300, 300};
+    for (int i = 0; i < 14; i++) CHECK(rumble_step(in[i]) == out[i]);
     return 0;
 }
 """
@@ -222,7 +222,7 @@ def main():
         src.write_text(menu_fixture(), encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-    print("PASS: the menu's Rumble strength stops at Off and 150%, and option 9 is its own")
+    print("PASS: the menu's Rumble strength stops at Off and 300%, and option 9 is its own")
 
 
 if __name__ == "__main__":

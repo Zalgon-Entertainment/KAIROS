@@ -30,11 +30,14 @@ static class Storage
                 if (chosen.Length > 2 && Path.IsPathFullyQualified(chosen)) return chosen;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            return Base;
+            return AutomaticWork;
         }
     }
 
     public static bool WorkChosen => !Same(Work, Base);
+    public static bool WorkIsManual => File.Exists(Path.Combine(Base, "work.txt"));
+    static string? automaticWork;
+    static string AutomaticWork => automaticWork ??= SetupHardware.DefaultWork(Base, BuildFilesBytes);
 
     /// (NVIDIA DLSS, only when ticked) NVIDIA's DLSS SDK, downloaded under NVIDIA's license by the build (make_game.py
     /// --fetch-ngx-sdk, scripts/ngx_sdk.py): HOOKSHOT_NGX_SDK. NVIDIA's files, never part of the builder or its downloads
@@ -44,22 +47,20 @@ static class Storage
     /// --fetch-fsr-runtime, scripts/ffx_sdk.py): HOOKSHOT_FFX_SDK. AMD's files, never part of the builder or its downloads
     public static string FfxSdk => Path.Combine(Base, "ffx-sdk");
 
-    /// The build files go to a folder of their own in the one the player picked (null: back to the builder's own). What the last
-    /// builds left at the old place goes: the next build would not look for it there
+    /// Select a workspace or return to automatic placement. Previous build files remain in their folders.
     public static void MoveWork(string? picked)
     {
-        var old = Work;
-        var to = picked == null ? Base : Path.Combine(picked, BuildProfile.Local == null ? "HeyListen build files" : "KAIROS build files");
-        if (Same(old, to)) return;
-        Directory.CreateDirectory(to);
         Directory.CreateDirectory(Base);
-        if (picked == null) File.Delete(Path.Combine(Base, "work.txt"));
-        else File.WriteAllText(Path.Combine(Base, "work.txt"), to);
-        // Leave the previous local workspace on disk when the player changes locations.
-        if (BuildProfile.Local != null) return;
-        foreach (var d in WorkParts(old)) Delete(d);
-        if (!Same(old, Base))
-            try { Directory.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // (only when empty)
+        var choice = Path.Combine(Base, "work.txt");
+        if (picked == null)
+        {
+            File.Delete(choice);
+            automaticWork = null;
+            return;
+        }
+        var target = Path.Combine(picked, "KAIROS build files");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(choice, target);
     }
 
     /// What a build makes in its work folder (make_game.py, lift.py, build.py)

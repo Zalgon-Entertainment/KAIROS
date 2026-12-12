@@ -59,9 +59,11 @@ def main():
     # (stream SUB1) the capture view, the pool's sync pair and the submission's lists
     need("cap_entry_view(page, &old_entry)" in mem,
          "memory_read_as_submitted does not read the capture through the submission's view")
-    need(not re.search(r"^std::vector<WriteBack> writebacks;|^std::vector<Pool\*> mirror_wanted, mirror_synced;", mem, re.M),
+    need(not re.search(r"^std::vector<WriteBack> (?:guessed_)?writebacks;|^std::vector<Pool\*> mirror_wanted, mirror_synced;", mem, re.M),
          "the write-back and synced lists are global again")
-    need("lists().writebacks.push_back" in mem and "lists().synced.push_back" in mem, "a binding adds to a list other than its submission's")
+    need("guess ? lists().guessed_writebacks : lists().writebacks;" in mem and "target.push_back({p, off, hi});" in mem
+         and "sub.guessed_writebacks" in mem and "lists().synced.push_back" in mem,
+         "a binding adds to a list other than its submission's")
     need(code.count("synced_epoch = ") == 2, "a pool's sync pair is set other than through pool_sync_note (its declaration and the note)")
     print("PASS recording state: page table changes per thread, segment init table per group, uniform update positions absolute")
 

@@ -84,7 +84,8 @@ need("hos_shadow_slot_side_ladder" in shadow and "128, 192, 256, 384, 512, 768, 
 need('getenv("HOS_SHADOW_LADDER")' in src("host/nvn_native.c"), "3: HOS_SHADOW_LADDER")
 
 th = src("host/hos_thread.c")
-need("pause_spin >= 2" in th and 'atoi(getenv("HOS_SHORT_SLEEP_PAUSE"))' in th, "4: HOS_SHORT_SLEEP_PAUSE=2 is the eight-pause loop")
+need("pause_spin >= 2" in th and 'const char *asked = getenv("HOS_SHORT_SLEEP_PAUSE");' in th
+     and "setting = asked ? atoi(asked) : 0;" in th, "4: HOS_SHORT_SLEEP_PAUSE=2 is the eight-pause loop")
 
 svc = src("host/hos_svc.c")
 need('getenv("HOS_KWAKE_AFTER_UNLOCK")' in svc and 'getenv("HOS_ADDR_SIGNAL_FAST")' in svc, "4: both kernel switches")

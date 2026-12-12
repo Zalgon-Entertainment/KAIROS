@@ -905,10 +905,11 @@ static int play_folder(const wchar_t *args) {
         play_error(msg);
         return 1;
     }
-    swprintf(exe, MAX_PATH + 32, L"%ls\\bin\\HeyListen.exe", folder);
+    swprintf(exe, MAX_PATH + 32, L"%ls\\bin\\KAIROS.exe", folder);
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) swprintf(exe, MAX_PATH + 32, L"%ls\\bin\\HeyListen.exe", folder);
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) swprintf(exe, MAX_PATH + 32, L"%ls\\bin\\hookshot.exe", folder);   /* (a folder built before the rename) */
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
-        swprintf(msg, MAX_PATH + 400, L"No built game in %ls (bin\\HeyListen.exe is missing). Set HeyListen up in RecompLauncher to build it from your copy of the game.", folder);
+        swprintf(msg, MAX_PATH + 400, L"No built game in %ls. Set KAIROS up in RecompLauncher to build it from your copy of the game.", folder);
         play_error(msg);
         return 1;
     }
@@ -975,15 +976,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
         GetModuleFileNameW(NULL, self, MAX_PATH);
         const wchar_t *name = wcsrchr(self, L'\\');
         name = name ? name + 1 : self;
-        /* (the game folder's launcher: HeyListen.exe; hookshot.exe in a folder built before the rename) */
-        if ((!_wcsicmp(name, L"HeyListen.exe") || !_wcsicmp(name, L"hookshot.exe")) && !wcsstr(g_cmdline, L"--")) {
+        /* (the game folder's launcher, including the names used in older installations) */
+        if ((!_wcsicmp(name, L"KAIROS.exe") || !_wcsicmp(name, L"HeyListen.exe") || !_wcsicmp(name, L"hookshot.exe")) && !wcsstr(g_cmdline, L"--")) {
             wchar_t *slash = wcsrchr(self, L'\\');
             if (slash) *slash = 0;
             swprintf(g_cmdline, 2047, L"--launch \"%ls\"", self);
             if (launch_installed(g_cmdline)) return 0;
             /* (no builder installed on this PC: the game itself, at once; nothing is downloaded to show a Play button) */
             wchar_t game[MAX_PATH], cmd[MAX_PATH + 4];
-            swprintf(game, MAX_PATH, L"%ls\\bin\\%ls", self, name);   /* (the game has the launcher's name: bin\HeyListen.exe) */
+            swprintf(game, MAX_PATH, L"%ls\\bin\\KAIROS.exe", self);
+            if (GetFileAttributesW(game) == INVALID_FILE_ATTRIBUTES)
+                swprintf(game, MAX_PATH, L"%ls\\bin\\%ls", self, name);
             swprintf(cmd, MAX_PATH + 4, L"\"%ls\"", game);
             STARTUPINFOW si = {sizeof si};
             PROCESS_INFORMATION pi;
@@ -991,7 +994,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
                 CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
                 return 0;
             }
-            MessageBoxW(NULL, L"The game (bin\\HeyListen.exe) is missing from this folder. Build it again with the HeyListen Builder.", L"HeyListen",
+            MessageBoxW(NULL, L"The game is missing from this folder. Build it again with the KAIROS Builder.", L"KAIROS",
                         MB_ICONERROR);
             return 1;
         }

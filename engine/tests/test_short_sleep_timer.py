@@ -21,10 +21,17 @@ SRC = ROOT / "host/hos_thread.c"
 
 DRIVER = r'''#include <stdio.h>
 #include <stddef.h>
+#include <stdint.h>
 %(how)s
+%(pauses)s
 /* sleep_ns's choice: 1 when a short sleep yields, 0 when it waits on the timer */
 static int yields(int short_timer, int guest) { return %(cond)s; }
 int main(void) {
+    if (short_sleep_pauses(0, 0, 1, 20000) != 0 ||
+        short_sleep_pauses(0, 1, 0, 20000) != 0 ||
+        short_sleep_pauses(0, 1, 1, 100000) != 2 ||
+        short_sleep_pauses(0, 1, 1, 100001) != 0 ||
+        short_sleep_pauses(1, 1, 1, 20000) != 1) return 1;
     struct { const char *asked; int posix, guest, yields; } t[] = {
         {NULL, 1, 1, 0}, {NULL, 1, 0, 1},             /* Linux: the game's on the timer, the host's yield */
         {NULL, 0, 1, 1}, {NULL, 0, 0, 1},             /* Windows: all yield */
@@ -52,6 +59,8 @@ def main():
     text = SRC.read_text(encoding="utf-8")
     start = text.index("static int short_sleep_how(")
     how = text[start:text.index("\n}", start) + 2]
+    start = text.index("static int short_sleep_pauses(")
+    pauses = text[start:text.index("\n}", start) + 2]
     m = re.search(r"if \(ns < 1000000 && (short_timer < \(guest \? 1 : 2\))\) \{", text)
     if not m:
         raise SystemExit("FAIL: sleep_ns's short-sleep choice is not keyed on short_timer and guest")
@@ -64,7 +73,7 @@ def main():
         raise SystemExit("FAIL: hos_sleep_logged's three paths do not all sleep as the game's (sleep_away(ns, 1))")
     with tempfile.TemporaryDirectory(prefix="short-sleep-") as tmp:
         src, exe = Path(tmp) / "t.c", Path(tmp) / "t"
-        src.write_text(DRIVER % {"how": how, "cond": m.group(1)}, encoding="utf-8")
+        src.write_text(DRIVER % {"how": how, "pauses": pauses, "cond": m.group(1)}, encoding="utf-8")
         subprocess.run([a.cc, "-std=gnu11", "-Wall", "-Werror", str(src), "-o", str(exe)], check=True)
         r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
         if r.returncode:

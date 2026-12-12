@@ -129,7 +129,9 @@ def main():
         raise SystemExit("a windowed start no longer prepares the shaders behind the start-up screen")
     if started.index("screen_wanted()") > started.index("if (console) CloseHandle(console)"):
         raise SystemExit("the start-up screen is chosen after the headless preparation")
-    screen = main_cpp[main_cpp.index("void prepare_with_screen() {"):main_cpp.index("bool started_up() {")]
+    screen = main_cpp[main_cpp.index("void prepare_with_screen(bool prepare = true) {"):main_cpp.index("bool started_up() {")]
+    if started.count("prepare_with_screen(false)") != 2 or "finished && secs >= logo_seconds" not in screen:
+        raise SystemExit("a fast start must still show the startup logo without preparing shaders again")
     for need, why in (("std::thread worker(", "the preparation runs on the window's own thread"),
                       ("std::thread painter(", "a present that waits for a hidden window holds the window's messages or the game"),
                       ("present_image(nullptr", "nothing is shown while it runs"),

@@ -118,8 +118,10 @@ def main():
     assert inv.index("if (ring_serve) rbring_apply(gpu, size);") > inv.index("if (size && !expo_skip && !skip_old) {"), "the answer comes before the wait's place"
     assert "rbring_check(gpu, size)" in inv, "the check is not called"
     mem = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
-    assert "!rbring_stage_bind(guest, size, p->mirror, off, lists().rb))\n            lists().writebacks.push_back" in mem, "a staged binding still queues its write-back"
-    assert "rbring_flush(cmd, rec_value_of(), sub.rb);" in mem and mem.index("rbring_flush(cmd, rec_value_of(), sub.rb);") < mem.index("if (no_writeback) writebacks.clear();"), "the staged ranges are not copied before the write-backs"
+    assert ("!rbring_stage_bind(guest, size, p->mirror, off, lists().rb)) {\n"
+            "            auto& target = guess ? lists().guessed_writebacks : lists().writebacks;\n"
+            "            target.push_back({p, off, hi});") in mem, "a staged binding still queues its write-back"
+    assert "rbring_flush(cmd, rec_value_of(), sub.rb);" in mem and mem.index("rbring_flush(cmd, rec_value_of(), sub.rb);") < mem.index("if (no_writeback) {"), "the staged ranges are not copied before the write-backs"
     # (EXPO1, docs/research/expo1-stuck-meter.md) a range the ring does not serve keeps its write-backs; one taken over again waits for its settle
     ring = (ROOT / "gpu/vk/vk_rbring.cpp").read_text(encoding="utf-8")
     sb = ring[ring.index("bool rbring_stage_bind("):ring.index("void rbring_flush(")]

@@ -13,8 +13,8 @@ what it is made from, or draw it by hand and put it here.
 | `KeyTexFont<A B X Y>_00.<pad input>.png` | the white letters on black (the Talk ring's small buttons) | the icon's letter (its holes), or its shape when it has none |
 | `Controller_Pro.png` | the controller in the pause menu's controls page (System) | the face's `drawing` in `nx2/prompt_faces.py`, drawn by `nx2/prompt_draw.py` |
 | `Controller_Pro1.png`, `ControllerSh_Pro1.png` | the page's tinted copy of the controller, and its shadow | `Controller_Pro.png` (yours if you made one) |
-| `ControllerGuide_Pro_0<0 1>.png` | the page's leader lines that stay, whatever the controls | the face's `parts` in `nx2/prompt_faces.py` (where each control is in the picture) and the router in `prompt_assets.py` (`GUIDE_*`) |
-| `ControllerGuide_Pro_0<0 1>.<Switch button>.<pad input>.png` | the line of that Switch button's label when it is on that pad input, drawn over the lines that stay | the same |
+| `ControllerGuide_Pro_0<0–4>.png` | the page's leader lines that stay, whatever the controls | the face's `parts` in `nx2/prompt_faces.py` (where each control is in the picture) and the router in `prompt_assets.py` (`GUIDE_*`) |
+| `ControllerGuide_Pro_0<0–4>.<Switch button>.<pad input>.png` | the line of that Switch button's label when it is on that pad input, drawn over the lines that stay | the same |
 
 The text icons (dialogue, the control hints, the menus) are not images: they are the face's font, the game's
 `External.bfotf` with the face's Kenney glyphs, picked by `icons` in `nx2/prompt_faces.py`.
@@ -43,3 +43,10 @@ itself: draw it on black, the lines that stay are kept under it.
 
 When a face's picture changes, its `parts` must follow it (the lines end on them): the pictures' pixels, `(x, y, r)` for each
 control, see `_parts` in `nx2/prompt_faces.py`.
+
+For a supplied `Controller_Pro.png`, `Controller_Pro.parts.json` can hold its guide coordinates. Keep the face's control
+keys and declare boxes for the obstacles in the new artwork. A control uses `[x, y, radius]` and a box uses
+`[left, top, right, bottom]`.
+The V5 artwork by ZALGON Entertainment ships this way for Xbox, DualShock 4, DualSense, Steam Deck and Steam Controller (2026).
+Steam Controller and Steam Deck share button glyphs and have their own controller pictures.
+The extra guide textures for the D-pad and shoulder buttons are generated when the artwork has these coordinates.

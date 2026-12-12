@@ -67,16 +67,16 @@ try {
     $built = Join-Path $Work "sa\build"
     # (HeyListen.exe since TICK-034. Into bin\ when the folder has the launcher layout, else beside image.bin. An older hookshot.exe
     # in the same place is removed, so the folder never has two games; it cannot be while it runs: close it first)
-    $dest = if ((Test-Path "$Game\bin\HeyListen.exe") -or (Test-Path "$Game\bin\hookshot.exe")) { "$Game\bin" } else { $Game }
-    if (Get-Process hookshot, HeyListen -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Game, [StringComparison]::OrdinalIgnoreCase) }) {
+    $dest = if ((Test-Path "$Game\bin\KAIROS.exe") -or (Test-Path "$Game\bin\HeyListen.exe") -or (Test-Path "$Game\bin\hookshot.exe")) { "$Game\bin" } else { $Game }
+    if (Get-Process KAIROS, hookshot, HeyListen -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Game, [StringComparison]::OrdinalIgnoreCase) }) {
         throw "the game in $Game is running: close it first"
     }
-    foreach ($n in "HeyListen.exe", "hookshot_vk.dll") {
+    foreach ($n in "KAIROS.exe", "KAIROS.sym", "hookshot_vk.dll") {
         Copy-Item "$built\$n" "$dest\$n" -Force
         Write-Host "copied $n"
     }
     foreach ($old in "hookshot.exe", "hookshot.map") {
-        if (Test-Path "$dest\$old") { Remove-Item "$dest\$old" -Force; Write-Host "removed the old $old (the game is HeyListen.exe now)" }
+        if (Test-Path "$dest\$old") { Remove-Item "$dest\$old" -Force; Write-Host "removed the old $old (the game is KAIROS.exe now)" }
     }
     if ($dest -ne $Game) {   # (launcher layout: the old launcher hookshot.exe beside it; the new one comes with a builder build)
         if ((Test-Path "$Game\hookshot.exe") -and -not (Test-Path "$Game\HeyListen.exe")) {

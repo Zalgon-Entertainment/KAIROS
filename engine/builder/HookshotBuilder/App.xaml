@@ -4,18 +4,17 @@
              StartupUri="MainWindow.xaml">
   <Application.Resources>
 
-    <!-- Slate, frosted (the approved installer design: Desktop\loader\index.html, "Installer") -->
-    <SolidColorBrush x:Key="Page" Color="#14161A"/>
-    <SolidColorBrush x:Key="Raised" Color="#1C1F24"/>
-    <SolidColorBrush x:Key="RaisedHover" Color="#23272D"/>
-    <SolidColorBrush x:Key="Line" Color="#2C3037"/>
-    <SolidColorBrush x:Key="LineStrong" Color="#3D434C"/>
-    <SolidColorBrush x:Key="Ink" Color="#EDEFF2"/>
-    <SolidColorBrush x:Key="InkSoft" Color="#A2A9B3"/>
-    <SolidColorBrush x:Key="InkFaint" Color="#6E7681"/>
-    <SolidColorBrush x:Key="Brand" Color="#3D63E6"/>
-    <SolidColorBrush x:Key="BrandHover" Color="#4B70F0"/>
-    <SolidColorBrush x:Key="BrandInk" Color="#DFE6FF"/>
+    <SolidColorBrush x:Key="Page" Color="#141A18"/>
+    <SolidColorBrush x:Key="Raised" Color="#1A2B2B"/>
+    <SolidColorBrush x:Key="RaisedHover" Color="#263D3A"/>
+    <SolidColorBrush x:Key="Line" Color="#38504D"/>
+    <SolidColorBrush x:Key="LineStrong" Color="#59736C"/>
+    <SolidColorBrush x:Key="Ink" Color="#F2EDE3"/>
+    <SolidColorBrush x:Key="InkSoft" Color="#B9CBC2"/>
+    <SolidColorBrush x:Key="InkFaint" Color="#8FA59D"/>
+    <SolidColorBrush x:Key="Brand" Color="#D9B982"/>
+    <SolidColorBrush x:Key="BrandHover" Color="#EBD0A2"/>
+    <SolidColorBrush x:Key="BrandInk" Color="#F0D8AD"/>
     <SolidColorBrush x:Key="Go" Color="#5FB08A"/>
     <SolidColorBrush x:Key="GoHover" Color="#70C09A"/>
     <SolidColorBrush x:Key="GoInk" Color="#06150E"/>
@@ -32,7 +31,7 @@
     <SolidColorBrush x:Key="GoSoft" Color="#265FB08A"/>
     <SolidColorBrush x:Key="BadSoft" Color="#26E2776B"/>
     <SolidColorBrush x:Key="WarnSoft" Color="#1FE2B86B"/>
-    <SolidColorBrush x:Key="BrandSoft" Color="#333D63E6"/>
+    <SolidColorBrush x:Key="BrandSoft" Color="#334B695D"/>
 
     <FontFamily x:Key="Ui">pack://application:,,,/Fonts/#Inter</FontFamily>
     <FontFamily x:Key="Display">pack://application:,,,/Fonts/#Inter</FontFamily>
@@ -79,7 +78,7 @@
       <Setter Property="Background" Value="{StaticResource Glass}"/>
       <Setter Property="BorderBrush" Value="{StaticResource GlassLine}"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="CornerRadius" Value="4"/>
     </Style>
 
     <Style x:Key="Chip" TargetType="Border">
@@ -128,18 +127,15 @@
       </Setter>
     </Style>
 
-    <!-- blue: the step's action -->
+    <!-- The primary action uses the same brass as the in-game focus. -->
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Quiet}">
-      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Foreground" Value="#171F1B"/>
       <Setter Property="Padding" Value="20,0"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Border x:Name="Box" Background="{StaticResource Brand}" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="8"
                     Padding="{TemplateBinding Padding}">
-              <Border.Effect>
-                <DropShadowEffect x:Name="Glow" Color="#3D63E6" BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.55"/>
-              </Border.Effect>
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>

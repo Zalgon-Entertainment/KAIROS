@@ -2,7 +2,7 @@
 
     python -I scripts/vk_profile.py merge <raw .profraw files or folders ...> [--out <work>/hookshot_vk.profdata]
 
-Recording one (Linux):
+Recording one (Linux or a Windows toolchain with continuous DLL profiling):
   1. build with RX_VK_PGO=gen (the rest of the build's environment as for the build that will use the profile: RX_RELEASE and the
      like change the code the counters belong to);
   2. play with LLVM_PROFILE_FILE=<dir>/hookshot_vk-%p.%cprofraw: the counters are written into that file as they count, so the game

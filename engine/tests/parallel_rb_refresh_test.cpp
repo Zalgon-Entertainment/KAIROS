@@ -96,8 +96,13 @@ uint64_t rec_value_of();
 bool mirror_upload = false;
 #include "rb_writeback.inc"
 std::vector<WriteBack> writebacks;
-struct ModelLists { std::vector<WriteBack>& writebacks; int rb; };   // (SUB1: the submission's lists)
-ModelLists lists() { return {writebacks, 0}; }
+std::vector<WriteBack> guessed_writebacks;  // Checked guesses are disabled in this fixture.
+struct ModelLists {
+    std::vector<WriteBack>& writebacks;
+    std::vector<WriteBack>& guessed_writebacks;
+    int rb;
+};
+ModelLists lists() { return {writebacks, guessed_writebacks, 0}; }
 bool pool_synced_for(const Pool& p, uint64_t epoch, uint64_t seg) { return p.synced_epoch == epoch && p.sync_seg <= seg; }   // (SUB1: one submission at a time in the model)
 void mirror_sync(Pool& p) {   // (model: no CPU page is dirty here)
     p.synced_epoch = mirror_epoch;

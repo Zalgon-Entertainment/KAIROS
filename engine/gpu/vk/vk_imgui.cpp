@@ -12,6 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -74,6 +77,27 @@ ImFont* bundled_font(const unsigned char* data, unsigned size, const char* name)
     snprintf(cfg.Name, sizeof cfg.Name, "%s", name);
     return ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*)data, (int)size, 18.0f, &cfg);
 }
+void merge_arabic_font() {
+    static const std::vector<char> bytes = [] {
+#ifdef _WIN32
+        wchar_t windows[MAX_PATH];
+        const auto size = GetWindowsDirectoryW(windows, MAX_PATH);
+        if (!size || size >= MAX_PATH) return std::vector<char>{};
+        const auto path = std::filesystem::path(windows) / L"Fonts" / L"arial.ttf";
+#else
+        const std::filesystem::path path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+#endif
+        std::ifstream font(path, std::ios::binary);
+        return std::vector<char>(std::istreambuf_iterator<char>(font), {});
+    }();
+    if (bytes.empty()) return;
+    static constexpr ImWchar outside_arabic[] = {1, 0x05ff, 0x0700, 0xfb4f, 0xfe00, 0xfe6f, 0xff00, 0xffff, 0};
+    ImFontConfig cfg;
+    cfg.MergeMode = true;
+    cfg.FontDataOwnedByAtlas = false;
+    cfg.GlyphExcludeRanges = outside_arabic;
+    ImGui::GetIO().Fonts->AddFontFromMemoryTTF(const_cast<char*>(bytes.data()), static_cast<int>(bytes.size()), 18.0f, &cfg);
+}
 /// Use bundled Libertinus by default. The optional original font set must load all three faces.
 void load_fonts() {
     const char* original = getenv("RX_VK_UI_GAME_FONT");   // (1: use the original menu fonts when present; defaults to Libertinus)
@@ -90,8 +114,11 @@ void load_fonts() {
     } else {
         ImGui::GetIO().Fonts->Clear();
         body = bundled_font(hookshot_font_body, hookshot_font_body_size, "Libertinus Sans");
+        merge_arabic_font();
         strong = bundled_font(hookshot_font_strong, hookshot_font_strong_size, "Libertinus Sans Bold");
+        merge_arabic_font();
         heading = bundled_font(hookshot_font_heading, hookshot_font_heading_size, "Libertinus Serif Semibold");
+        merge_arabic_font();
         logf("vk: ui: the bundled KAIROS font (Libertinus)");
     }
     fonts_ = {body, strong, heading};

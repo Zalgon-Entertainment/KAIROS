@@ -123,6 +123,7 @@ class ShaderStampCacheTests(unittest.TestCase):
     def jobs(self, linux, version="fixture", release=False, ngx="", mingw="llvm-mingw", fsr=False):
         namespace = {
             "os": os, "hashlib": hashlib,
+            "a": SimpleNamespace(dry_run=True),
             "GPU": str(self.root / "gpu"), "POSIX": str(self.root / "host/posix"), "HOST": str(self.root / "host"),
             "LINUX": linux, "CPU": ["-march=x86-64"],
             "kit": SimpleNamespace(ROOT=str(self.root), HERE=str(self.root / "nx2"), WORK=str(self.root / "work")),

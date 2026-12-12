@@ -43,7 +43,7 @@ class BuilderRebuild(unittest.TestCase):
         # (the same version: the ticks against the folder, Rebuild when they differ, Play only when they agree)
         self.assertIn("GameFeatures.Changes(OutPath.Text, DlssTick.IsChecked == true, FsrTick.IsChecked == true)", refresh)
         self.assertIn("rebuildChanges.Count > 0 ? Mode.Rebuild : Mode.UpToDate", refresh)
-        self.assertIn('BuildButton.Content = "Rebuild"', refresh)
+        self.assertIn('BuildButton.Content = SetupText("Neu erstellen", "Rebuild")', refresh)
 
     def test_a_folder_without_frame_generation_gets_that_file_only(self):
         """A folder built with AMD FSR 4 before AMD's frame generation DLL was fetched: same version, ticks as built, the file missing.
@@ -51,7 +51,7 @@ class BuilderRebuild(unittest.TestCase):
         cs, features = text("MainWindow.xaml.cs"), text("GameFeatures.cs")
         refresh = body(cs, "void RefreshMode()")
         self.assertIn("mode == Mode.UpToDate && FsrTick.IsChecked == true && GameFeatures.FsrFrameGenMissing(OutPath.Text)) mode = Mode.FetchFsr;", refresh)
-        self.assertIn('BuildButton.Content = "Get the file"', refresh)
+        self.assertIn('BuildButton.Content = SetupText("Datei laden", "Get the file")', refresh)
         start = body(cs, "async void StartBuild(")
         fetch = start[start.index("case Mode.FetchFsr:"):start.index("case Mode.UpToDate:")]
         for flag in ("--fsr-runtime-only", "--fetch-fsr-runtime", "--accept-amd-license", '"--out", OutPath.Text'):

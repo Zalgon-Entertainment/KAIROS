@@ -24,12 +24,17 @@ sealed record BuildProfile(string Python, string LlvmMinGw, string Cpm, string O
         return profile;
     }
 
+    public string? MissingTool()
+    {
+        var bin = Path.Combine(LlvmMinGw, "bin");
+        return new[] { Python, Path.Combine(bin, "clang.exe"), Path.Combine(bin, "clang++.exe"), Path.Combine(bin, "ld.lld.exe") }
+            .FirstOrDefault(executable => !File.Exists(executable));
+    }
+
     public void Apply(ProcessStartInfo process)
     {
         var bin = Path.Combine(LlvmMinGw, "bin");
-        foreach (var executable in new[] { Python, Path.Combine(bin, "clang.exe"), Path.Combine(bin, "clang++.exe"),
-                                           Path.Combine(bin, "ld.lld.exe") })
-            if (!File.Exists(executable)) throw new FileNotFoundException($"KAIROS build tool is missing at {executable}.");
+        if (MissingTool() is { } missing) throw new FileNotFoundException($"KAIROS build tool is missing at {missing}.");
 
         Directory.CreateDirectory(TempDirectory);
         process.Environment["HOOKSHOT_MINGW"] = LlvmMinGw;

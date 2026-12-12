@@ -16,8 +16,11 @@ def check_source():
     for needle in ('#include "wb_guess.h"',
                    'getenv("RX_VK_WB_GUESS_CHECKED")',
                    "tl_bind_guess && wb_guess_checked_on()",
-                   "std::stable_partition(writebacks.begin(), writebacks.end(), [](const WriteBack& w) { return !w.guess; })",
-                   "if (tl_bind_guess && wb_guess_checked_on()) guess_snap_take(p, off, std::min(off + size, p->hi - p->lo));",
+                   "const bool guess = tl_bind_guess && wb_guess_checked_on();",
+                   "if (guess) guess_snap_take(p, off, hi);",
+                   "auto& target = guess ? lists().guessed_writebacks : lists().writebacks;",
+                   "std::vector<WriteBack>& guesses = sub.guessed_writebacks;",
+                   "if (no_writeback) {\n        writebacks.clear();\n        guesses.clear();",
                    "kStagedChecked | so",
                    "if (check & kStagedChecked) {",
                    "wb_guess::gpu_words(base + a, src, snap, known, e - a,"):

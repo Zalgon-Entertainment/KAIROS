@@ -74,8 +74,9 @@ void hos_sdl_pads_update(void);
 int hos_sdl_pad_button(void *pad, int button);
 int16_t hos_sdl_pad_axis(void *pad, int axis);
 const char *hos_sdl_pad_name(void *pad);
+const char *hos_sdl_pad_prompt_name(void *pad);
 int32_t hos_sdl_pad_id(void *pad);
-void hos_sdl_pad_rumble(void *pad, uint16_t low, uint16_t high, uint32_t ms);
+int hos_sdl_pad_rumble(void *pad, uint16_t low, uint16_t high, uint32_t ms);
 /* (the log line of an opened pad) its SDL mapping string ("" when unknown); whether it has an SDL button (-1 unknown) */
 void hos_sdl_pad_mapping(void *pad, char *out, size_t cap);
 int hos_sdl_pad_has_button(void *pad, int button);
@@ -90,3 +91,5 @@ enum { HOS_SDL_SENSOR_ACCEL = 1, HOS_SDL_SENSOR_GYRO = 2 };
 int hos_sdl_pad_has_sensor(void *pad, int type);
 int hos_sdl_pad_sensor_enable(void *pad, int type, int on);   /* 1 when done */
 int hos_sdl_pad_sensor(void *pad, int type, float *data, int n);   /* 1 when read */
+void hos_sdl_watch_gyro(void);
+uint64_t hos_sdl_gyro_sample(uint32_t id, float data[3]);   /* 0 when timestamped reports are unavailable */
